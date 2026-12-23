@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,8 @@ import com.ipvio.remote.pro.BuildConfig
 import com.ipvio.remote.pro.data.AppLanguage
 import com.ipvio.remote.pro.data.ManagedCategory
 import com.ipvio.remote.pro.data.PlaylistItem
+import com.ipvio.remote.pro.data.ReleaseUpdateInfo
+import com.ipvio.remote.pro.data.UpdateChecker
 import com.ipvio.remote.pro.notifications.IpvioNotificationHelper
 import com.ipvio.remote.pro.ui.components.SectionCard
 import com.ipvio.remote.pro.ui.components.StatusDot
@@ -96,6 +99,86 @@ fun SetupScreen(
     var showAddPlaylistModal by remember { mutableStateOf(false) }
     var aboutExpanded by remember { mutableStateOf(false) }
     var tvLangExpanded by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    if (BuildConfig.ENABLE_GITHUB_UPDATE_CHECK) {
+        LaunchedEffect(Unit) {
+            availableUpdate = UpdateChecker.checkLatestRelease()
+        }
+    }
+
+    if (showUpdateDialog && availableUpdate != null) {
+        val upd = availableUpdate!!
+        val targetUrl = upd.apkDownloadUrl?.takeIf { it.isNotBlank() } ?: upd.htmlUrl
+        AlertDialog(
+            onDismissRequest = { showUpdateDialog = false },
+            containerColor = IpvioColors.Surface,
+            title = {
+                Text(
+                    text = if (isAr) "تحديث جديد متاح" else "Update Available",
+                    color = IpvioColors.TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = ltrIsolate("v${BuildConfig.VERSION_NAME}  →  ${upd.tagName}"),
+                        color = IpvioColors.Accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (upd.body.isNotBlank()) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = IpvioColors.SurfaceRaised,
+                            border = BorderStroke(1.dp, IpvioColors.Hairline)
+                        ) {
+                            Text(
+                                text = upd.body,
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                color = IpvioColors.TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showUpdateDialog = false
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(targetUrl)
+                                )
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = IpvioColors.Accent,
+                        contentColor = IpvioColors.FocusInk
+                    )
+                ) {
+                    Text(if (isAr) "تحديث الآن" else "Download Update", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdateDialog = false }) {
+                    Text(if (isAr) "لاحقاً" else "Later", color = IpvioColors.TextSecondary)
+                }
+            }
+        )
+    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -787,14 +870,20 @@ fun SetupScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = ltrIsolate("IPVIO Remote Pro v${BuildConfig.VERSION_NAME}"),
-                            color = IpvioColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = ltrIsolate("IPVIO Remote Pro v${BuildConfig.VERSION_NAME}"),
+                                color = IpvioColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (BuildConfig.ENABLE_GITHUB_UPDATE_CHECK && availableUpdate != null) {
+                                Spacer(Modifier.width(6.dp))
+                                StatusDot(color = IpvioColors.Accent, size = 7.dp)
+                            }
+                        }
                         Text(
                             text = "En. Youssef Reda",
                             color = IpvioColors.Accent,
@@ -934,6 +1023,68 @@ fun SetupScreen(
                                 ) {
                                     Text(if (isAr) "نسخ" else "Copy", color = IpvioColors.Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                 }
+                            }
+                        }
+                        if (BuildConfig.ENABLE_GITHUB_UPDATE_CHECK) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    if (availableUpdate != null) {
+                                        showUpdateDialog = true
+                                    } else if (!checkingUpdate) {
+                                        checkingUpdate = true
+                                        scope.launch {
+                                            val found = UpdateChecker.checkLatestRelease()
+                                            checkingUpdate = false
+                                            availableUpdate = found
+                                            if (found != null) {
+                                                showUpdateDialog = true
+                                            } else {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    if (isAr) "أنت تستخدم أحدث إصدار حالياً" else "You are on the latest version",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp),
+                                border = BorderStroke(1.dp, if (availableUpdate != null) IpvioColors.Accent else IpvioColors.Hairline),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            ) {
+                                if (checkingUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = IpvioColors.Accent
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                } else if (availableUpdate != null) {
+                                    StatusDot(color = IpvioColors.Accent, size = 7.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = IpvioColors.Accent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = if (availableUpdate != null) {
+                                        if (isAr) "تحديث جديد متاح (${availableUpdate!!.tagName})" else "Update Available (${availableUpdate!!.tagName})"
+                                    } else {
+                                        if (isAr) "التحقق من التحديثات" else "Check for Updates"
+                                    },
+                                    color = if (availableUpdate != null) IpvioColors.Accent else IpvioColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }

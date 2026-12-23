@@ -36,6 +36,8 @@ android {
         versionCode = 4
         versionName = "1.2.1"
 
+        buildConfigField("boolean", "ENABLE_GITHUB_UPDATE_CHECK", "true")
+
         vectorDrawables {
             useSupportLibrary = true
         }
