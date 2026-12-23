@@ -236,11 +236,16 @@ fun RemoteScreen(
                         hapticsEnabled = state.hapticsEnabled,
                         onTap = onPlayPause
                     )
+                    var muteHighlighted by remember { mutableStateOf(false) }
                     RoundActionButton(
                         icon = Icons.AutoMirrored.Rounded.VolumeOff,
                         label = if (isAr) "كتم" else "Mute",
                         hapticsEnabled = state.hapticsEnabled,
-                        onTap = { onKey(RemoteKey.MUTE, false) }
+                        highlighted = muteHighlighted,
+                        onTap = {
+                            muteHighlighted = !muteHighlighted
+                            onKey(RemoteKey.MUTE, false)
+                        }
                     )
                     RoundActionButton(
                         icon = Icons.Rounded.Stop,
@@ -299,7 +304,9 @@ fun RemoteScreen(
                     )
                 }
 
-                // Transport Bar: -30s | -10s | Play/Pause | +10s | +30s (Verified /api/ctl?c=skip&v=-30|-10|10|30)
+                Spacer(Modifier.height(2.dp))
+
+                // Transport Bar: -30s | -10s | Play/Pause (58dp) | +10s | +30s (Verified /api/ctl?c=skip&v=-30|-10|10|30)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = IpvioColors.Surface,
@@ -315,7 +322,7 @@ fun RemoteScreen(
                         TransportChip("-30s", state.hapticsEnabled) { onSkip(-30) }
                         TransportChip("-10s", state.hapticsEnabled) { onSkip(-10) }
                         TactileRemoteSurface(
-                            modifier = Modifier.size(50.dp),
+                            modifier = Modifier.size(58.dp),
                             shape = CircleShape,
                             containerColor = IpvioColors.AccentTint,
                             borderColor = IpvioColors.Accent,
@@ -326,7 +333,7 @@ fun RemoteScreen(
                                 imageVector = if (state.playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = "Play/Pause",
                                 tint = IpvioColors.Accent,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                         TransportChip("+10s", state.hapticsEnabled) { onSkip(10) }
@@ -819,6 +826,7 @@ private fun RoundActionButton(
     label: String,
     hapticsEnabled: Boolean,
     size: Dp = 48.dp,
+    highlighted: Boolean = false,
     onTap: () -> Unit,
     onLongPress: (() -> Unit)? = null
 ) {
@@ -826,15 +834,25 @@ private fun RoundActionButton(
         TactileRemoteSurface(
             modifier = Modifier.size(size),
             shape = CircleShape,
-            containerColor = IpvioColors.Surface,
+            containerColor = if (highlighted) IpvioColors.AccentTint else IpvioColors.Surface,
+            borderColor = if (highlighted) IpvioColors.Accent else IpvioColors.Hairline,
             hapticsEnabled = hapticsEnabled,
             onTap = onTap,
             onLongPress = onLongPress
         ) {
-            Icon(icon, contentDescription = label, tint = IpvioColors.TextPrimary, modifier = Modifier.size(21.dp))
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (highlighted) IpvioColors.Accent else IpvioColors.TextPrimary,
+                modifier = Modifier.size(21.dp)
+            )
         }
         Spacer(Modifier.height(4.dp))
-        Text(text = label, color = IpvioColors.TextSecondary, fontSize = 11.sp)
+        Text(
+            text = label,
+            color = if (highlighted) IpvioColors.Accent else IpvioColors.TextSecondary,
+            fontSize = 11.sp
+        )
     }
 }
 

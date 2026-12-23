@@ -47,21 +47,21 @@ jobs:
 
       - name: Prepare Release Assets
         run: |
-          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.2.0.apk
-          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.2.0-debug.apk
-          cp app/build/outputs/bundle/release/app-release.aab IPVIO-Remote-Pro-v1.2.0.aab
-          cp app/build/outputs/mapping/release/mapping.txt mapping-v1.2.0.txt
-          ls -lh IPVIO-Remote-Pro-v1.2.0* mapping-v1.2.0.txt
+          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.2.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.2.1-debug.apk
+          cp app/build/outputs/bundle/release/app-release.aab IPVIO-Remote-Pro-v1.2.1.aab
+          cp app/build/outputs/mapping/release/mapping.txt mapping-v1.2.1.txt
+          ls -lh IPVIO-Remote-Pro-v1.2.1* mapping-v1.2.1.txt
 
       - name: Upload APK, AAB & R8 Mapping Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: IPVIO-Remote-Pro-v1.2.0
+          name: IPVIO-Remote-Pro-v1.2.1
           path: |
-            IPVIO-Remote-Pro-v1.2.0.apk
-            IPVIO-Remote-Pro-v1.2.0-debug.apk
-            IPVIO-Remote-Pro-v1.2.0.aab
-            mapping-v1.2.0.txt
+            IPVIO-Remote-Pro-v1.2.1.apk
+            IPVIO-Remote-Pro-v1.2.1-debug.apk
+            IPVIO-Remote-Pro-v1.2.1.aab
+            mapping-v1.2.1.txt
 
       - name: Publish Direct Download GitHub Release
         if: github.ref == 'refs/heads/main'
@@ -69,40 +69,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat <<'EOF' > release_notes.md
-          ### IPVIO Remote Pro v1.2.0 (`com.ipvio.remote.pro`)
+          ### IPVIO Remote Pro v1.2.1 (`com.ipvio.remote.pro`)
 
-          **Production, Security & Google Play Readiness Release**
+          **Compact Setup Redesign, RTL Fixes & Transport Bar Polish**
 
-          - **الأمان والتشفير وجاهزية Google Play**:
-            - نقل بيانات التوقيع (`Keystore`) بالكامل إلى `GitHub Secrets` وحذف كلمات المرور الثابتة من الكود.
-            - تفعيل **R8 Minification & Resource Shrinking** مع إرفاق ملف `mapping.txt` وملف **`app-release.aab`** الجاهز للرفع على Google Play.
-            - تعطيل تقسيم اللغة في الـ AAB (`enableSplit = false`) لضمان عمل التبديل الفوري بين العربية والإنجليزية.
-            - استبعاد بيانات الاقتران من النسخ الاحتياطي السحابي (`backup_rules.xml` & `data_extraction_rules.xml`) وإخفاء رمز PIN (`••••`) مع زر إظهار مؤقت.
-            - بطاقة توضيحية قبل طلب صلاحية الكاميرا والإشعارات، وترخيص رسمي `All Rights Reserved — En. Youssef Reda`.
-          - **السرعة والسلاسة**:
-            - مراقبة شبكة الـ Wi-Fi عبر `WifiNetworkMonitor` مع `ConnectionPool` بدلاً من `cm.allNetworks` في كل ضغطة.
-            - تسلسل طلبات `NsdManager.resolveService` لمنع خطأ `FAILURE_ALREADY_ACTIVE`.
-            - تجميع ضغطات التقديم والتأخير السريعة (Skip Coalescing ~250ms) + إعادة اتصال ذكية (`Exponential Backoff`).
-            - تحميل وتخزين البوسترات عالمياً عبر `Coil` (25% RAM / 80 MB Disk) + `@Immutable` لنماذج البيانات.
-          - **الموثوقية في الخلفية (بدون صلاحيات محظورة)**:
-            - مؤقت النوم عبر `AlarmManager.setAndAllowWhileIdle` (بدون `USE_EXACT_ALARM`).
-            - تنبيهات المباريات المثبّتة عبر `WorkManager` مع قيد شبكة الـ Wi-Fi.
-          - **مميزات Pro الجديدة**:
-            - أزرار `HOME / MENU / INFO` ولوحة أرقام `Numpad (0–9)`.
-            - خيار ذكي في مؤقت النوم: **"عند نهاية الفيلم / الحلقة الحالية"**.
-            - بحث صوتي ثنائي اللغة (`ar-EG` / `en-US`) في شاشة البحث.
-            - استقبال روابط المشاركة (`ACTION_SEND`) لروابط الاقتران أو `M3U`.
-            - بلاطة الإعدادات السريعة (**Quick Settings Tile**) وويدجت الشاشة الرئيسية (`Mute | Play/Pause | CH- | CH+`).
-            - تصدير واستيراد الإعدادات بصيغة `JSON` عبر `SAF` (بدون صلاحيات تخزين).
-            - بطاقة **عن التطبيق والمطور والدعم التطوعي وإخلاء المسؤولية** داخل الإعدادات.
+          - **تصحيح اتجاه العنوان في الوضع العربي (`RTL`)**: عرض `IPVIO Remote Pro` بالترتيب الصحيح في الشريط العلوي دائماً (`LTR`).
+          - **إعادة تصميم شاشة الإعدادات (Compact 5-Card Layout بدون فقدان أي ميزة)**:
+            - **بطاقة TV Hub سريعة**: اسم القائمة النشطة + قائمة منسدلة مضغوطة للغة التلفزيون + 3 أزرار متساوية (`التصنيفات`، `القوائم`، `إضافة قائمة +`) تفتح نوافذ كاملة بدون إطالة الصفحة.
+            - **بطاقة المظهر واللغة**: لغة التطبيق (`العربية | English`) + شريط أفقي `LazyRow` يضم الثيمات الـ 5 في صف واحد.
+            - **بطاقة الريموت والإشعارات**: المفاتيح الـ 7 مضغوطة مع زر `تجربة` مدمج في العنوان.
+            - **بطاقة الخصوصية والبيانات والاتصال**: الرقابة الأبوية (`+18`)، تصدير/استيراد `JSON` عبر `SAF`، وزر قطع الاتصال.
+            - **بطاقة عن التطبيق والمطور والدعم (قابلة للطي)**: مطوية افتراضياً مع 4 أيقونات سريعة في الشريط العلوي (`واتساب، اتصال، بريد، نسخ فودافون كاش`).
+          - **إصلاح ترتيب بيانات القوائم في `RTL`**: تغليف السطر بـ `ltrIsolate(...)` ليظهر `Xtream • host • user` بشكل سليم.
+          - **تحسين شريط التشغيل في الريموت**: تكبير زر **Play/Pause** الأوسط إلى `58dp` (أيقونة `28dp`) وتمييز زر **كتم الصوت (Mute)** بصرياً عند الضغط عليه.
+          - **جاهزية Google Play مستمرة**: `R8 Minification & Shrinking`، `enableSplit = false`، `app-release.aab` و`mapping-v1.2.1.txt`، والتوقيع عبر `GitHub Secrets`.
           EOF
-          gh release delete v1.2.0 --cleanup-tag -y 2>/dev/null || true
-          gh release create v1.2.0 \
-            IPVIO-Remote-Pro-v1.2.0.apk \
-            IPVIO-Remote-Pro-v1.2.0-debug.apk \
-            IPVIO-Remote-Pro-v1.2.0.aab \
-            mapping-v1.2.0.txt \
-            --title "IPVIO Remote Pro v1.2.0 — Security, Performance & Google Play Ready" \
+          gh release delete v1.2.1 --cleanup-tag -y 2>/dev/null || true
+          gh release create v1.2.1 \
+            IPVIO-Remote-Pro-v1.2.1.apk \
+            IPVIO-Remote-Pro-v1.2.1-debug.apk \
+            IPVIO-Remote-Pro-v1.2.1.aab \
+            mapping-v1.2.1.txt \
+            --title "IPVIO Remote Pro v1.2.1 — Compact Setup, RTL Fixes & Transport Polish" \
             --notes-file release_notes.md \
             --latest
           rm -f release_notes.md

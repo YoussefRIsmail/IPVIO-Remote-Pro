@@ -4,12 +4,14 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +92,10 @@ fun SetupScreen(
     var deletingPl by remember { mutableStateOf<PlaylistItem?>(null) }
     var adultPinTargetHide by remember { mutableStateOf<Boolean?>(null) }
     var showFullCategoriesModal by remember { mutableStateOf(false) }
+    var showPlaylistsModal by remember { mutableStateOf(false) }
+    var showAddPlaylistModal by remember { mutableStateOf(false) }
+    var aboutExpanded by remember { mutableStateOf(false) }
+    var tvLangExpanded by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -143,6 +151,7 @@ fun SetupScreen(
         if (!shared.isNullOrBlank()) {
             addType = 0
             m3uUrl = shared
+            showAddPlaylistModal = true
             onClearPendingSharedM3u()
         }
     }
@@ -155,6 +164,61 @@ fun SetupScreen(
             onToggleFav = onToggleCatFav,
             onMove = onMoveCat,
             onDismiss = { showFullCategoriesModal = false }
+        )
+    }
+
+    if (showPlaylistsModal) {
+        PlaylistsSheetDialog(
+            state = state,
+            onRefresh = onRefreshPlaylists,
+            onSwitchPlaylist = onSwitchPlaylist,
+            onPinPrimaryPlaylist = onPinPrimaryPlaylist,
+            onReturnToPrimary = onReturnToPrimary,
+            onRenameClick = { renamingPl = it },
+            onEditXtreamClick = { editingXtreamPl = it },
+            onDeleteClick = { deletingPl = it },
+            onDismiss = { showPlaylistsModal = false }
+        )
+    }
+
+    if (showAddPlaylistModal) {
+        AddPlaylistSheetDialog(
+            isAr = isAr,
+            isSending = state.isSendingPlaylist,
+            addType = addType,
+            onSelectType = { addType = it },
+            plName = plName,
+            onNameChange = { plName = it },
+            m3uUrl = m3uUrl,
+            onM3uUrlChange = { m3uUrl = it },
+            xtHost = xtHost,
+            onXtHostChange = { xtHost = it },
+            xtUser = xtUser,
+            onXtUserChange = { xtUser = it },
+            xtPass = xtPass,
+            onXtPassChange = { xtPass = it },
+            stPortal = stPortal,
+            onStPortalChange = { stPortal = it },
+            stMac = stMac,
+            onStMacChange = { stMac = it },
+            onSubmit = {
+                when (addType) {
+                    0 -> {
+                        onSendM3u(m3uUrl, plName)
+                        m3uUrl = ""
+                    }
+                    1 -> {
+                        onSendXtream(xtHost, xtUser, xtPass, plName)
+                        xtPass = ""
+                    }
+                    else -> {
+                        onSendStalker(stPortal, stMac, plName)
+                    }
+                }
+                plName = ""
+                showAddPlaylistModal = false
+            },
+            onDismiss = { showAddPlaylistModal = false }
         )
     }
 
@@ -297,585 +361,346 @@ fun SetupScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 14.dp),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Smart Notifications & Lock-Screen Quick Remote Card
-        item {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = IpvioColors.Accent
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (isAr) "الإشعارات الذكية والريموت السريع" else "Smart Notifications & Lock-Screen Remote",
-                        color = IpvioColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                SettingSwitchRow(
-                    title = if (isAr) "ريموت سريع في شاشة القفل وستارة الإشعارات" else "Lock-Screen & Shade Quick Remote",
-                    subtitle = if (isAr)
-                        "يعرض اسم القناة/الفيلم الحالي مع أزرار (-10ث / إيقاف مؤقت / +30ث / كتم / قناة+) بدون فتح التطبيق"
-                    else
-                        "Control Play/Pause, -10s/+30s, Mute, and CH+ right from your notification shade",
-                    checked = state.quickRemoteNotif,
-                    onToggle = onToggleQuickRemoteNotif
-                )
-                SettingSwitchRow(
-                    title = if (isAr) "تنبيهات المباريات المثبّتة ومؤقت النوم" else "Pinned Match Kickoff & Sleep Timer Alerts",
-                    subtitle = if (isAr)
-                        "إشعار فوري عند بدء مباراة مثبّتة بزر مشاهدة مباشر، وعدّاد لمؤقت إيقاف التلفزيون"
-                    else
-                        "Alert when pinned/favorite matches go LIVE + interactive sleep timer countdown",
-                    checked = state.smartAlertsNotif,
-                    onToggle = onToggleSmartAlertsNotif
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            !IpvioNotificationHelper.canPost(context)
-                        ) {
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            onSendTestNotif()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, IpvioColors.Accent),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Rounded.Notifications, contentDescription = null, tint = IpvioColors.Accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isAr) "تفعيل وتجربة الإشعارات الآن" else "Enable & Test Notification Now",
-                        color = IpvioColors.Accent,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // 2. Five Dark Cinema & OLED Themes
-        item {
-            SectionCard {
-                Text(
-                    text = if (isAr) "الثيمات السينمائية (Dark Cinema & OLED)" else "Dark Cinema & OLED Themes",
-                    color = IpvioColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppThemeId.entries.forEach { t ->
-                        val selected = state.themeId == t
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectTheme(t) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) IpvioColors.AccentTint else IpvioColors.SurfaceRaised,
-                            border = BorderStroke(1.dp, if (selected) IpvioColors.Accent else IpvioColors.Hairline)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(t.swatch)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = if (isAr) t.titleAr else t.titleEn,
-                                        color = IpvioColors.TextPrimary,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                                if (selected) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = IpvioColors.Accent)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. App Language & Pro Remote Behavior
-        item {
-            SectionCard {
-                Text(
-                    text = if (isAr) "لغة التطبيق وتجربة التحكم Pro" else "App Language & Pro Controls",
-                    color = IpvioColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppLanguage.entries.forEach { lang ->
-                        FilterChip(
-                            selected = state.appLanguage == lang,
-                            onClick = { onSelectAppLanguage(lang) },
-                            label = { Text(if (isAr) lang.labelAr else lang.labelEn) }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                SettingSwitchRow(
-                    title = if (isAr) "اتصال تلقائي عند الفتح" else "Auto-connect on launch",
-                    subtitle = if (isAr) "الاتصال بآخر تلفزيون محفوظ تلقائياً" else "Reconnect to last paired TV automatically",
-                    checked = state.autoConnect,
-                    onToggle = onToggleAutoConnect
-                )
-                SettingSwitchRow(
-                    title = if (isAr) "اهتزاز لمسي للأزرار (Haptics)" else "Tactile Haptic Feedback",
-                    subtitle = if (isAr) "نبضة خفيفة عند ضغط أزرار الريموت" else "Crisp vibration on remote button presses",
-                    checked = state.hapticsEnabled,
-                    onToggle = onToggleHaptics
-                )
-                SettingSwitchRow(
-                    title = if (isAr) "إبقاء الشاشة مضاءة" else "Keep Screen Awake",
-                    subtitle = if (isAr) "منع انطفاء شاشة الهاتف أثناء الاستخدام" else "Prevent phone screen from sleeping",
-                    checked = state.keepScreenOn,
-                    onToggle = onToggleKeepScreenOn
-                )
-                SettingSwitchRow(
-                    title = if (isAr) "التحكم بصوت التلفزيون من أزرار الهاتف" else "Hardware Volume Buttons Control TV",
-                    subtitle = if (isAr) "رفع وخفض صوت IPVIO بأزرار الصوت الجانبية" else "Use phone physical volume keys for TV volume",
-                    checked = state.hardwareVolumeControl,
-                    onToggle = onToggleHardwareVolume
-                )
-                SettingSwitchRow(
-                    title = if (isAr) "وضع لوحة اللمس (Touchpad)" else "Swipe Touchpad Mode",
-                    subtitle = if (isAr) "السحب للتنقل واللمس لـ OK بدلاً من D-Pad" else "Use swipe gestures instead of circular D-Pad",
-                    checked = state.touchpadMode,
-                    onToggle = onToggleTouchpad
-                )
-            }
-        }
-
-        // TV-connected sections
+        // Card 1 — Quick TV Hub (only when connected)
         if (state.isConnected) {
-            // 4. Categories Manager ("live" | "movie" | "series" — zero jump, full modal + quick preview)
             item {
-                SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isAr) "ترتيب وإخفاء التصنيفات على التلفزيون" else "Manage TV Categories",
-                                color = IpvioColors.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            val totalCount = state.managedCategories.size
-                            val hiddenCount = state.managedCategories.count { it.hidden }
-                            if (totalCount > 0) {
-                                Text(
-                                    text = if (isAr)
-                                        "الإجمالي: $totalCount تصنيف • المخفي: $hiddenCount"
-                                    else
-                                        "Total: $totalCount • Hidden: $hiddenCount",
-                                    color = IpvioColors.AccentSoft,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                        IconButton(onClick = { onLoadManagedCats(state.managedArea) }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = IpvioColors.Accent)
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    // Exact IPVIO TV server area codes: "live", "movie" (singular!), "series"
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "live" to (if (isAr) "مباشر" else "Live"),
-                            "movie" to (if (isAr) "أفلام" else "Movies"),
-                            "series" to (if (isAr) "مسلسلات" else "Series")
-                        ).forEach { (area, label) ->
-                            FilterChip(
-                                selected = state.managedArea == area,
-                                onClick = { onLoadManagedCats(area) },
-                                label = { Text(label, fontWeight = if (state.managedArea == area) FontWeight.Bold else FontWeight.Normal) }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Button(
-                        onClick = {
-                            if (state.managedCategories.isEmpty()) onLoadManagedCats(state.managedArea)
-                            showFullCategoriesModal = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = IpvioColors.Accent,
-                            contentColor = IpvioColors.FocusInk
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isAr)
-                                "فتح مدير التصنيفات الكامل مع البحث (${state.managedCategories.size})"
-                            else
-                                "Open Full Categories Manager (${state.managedCategories.size})",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    if (state.isLoadingManagedCats && state.managedCategories.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(26.dp), color = IpvioColors.Accent)
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            state.managedCategories.take(8).forEach { cat ->
-                                ManagedCategoryRow(
-                                    cat = cat,
-                                    area = state.managedArea,
-                                    isAr = isAr,
-                                    onToggleFav = { onToggleCatFav(cat) },
-                                    onToggleHidden = { onToggleCatHidden(cat) },
-                                    onMoveUp = { onMoveCat(cat, "up") },
-                                    onMoveDown = { onMoveCat(cat, "down") }
-                                )
-                            }
-                            if (state.managedCategories.size > 8) {
-                                TextButton(
-                                    onClick = { showFullCategoriesModal = true },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = if (isAr)
-                                            "عرض وإدارة كل الـ ${state.managedCategories.size} تصنيف..."
-                                        else
-                                            "View & manage all ${state.managedCategories.size} categories...",
-                                        color = IpvioColors.Accent,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 5. TV Interface Language (/api/langs)
-            if (state.tvLangs.available.isNotEmpty()) {
-                item {
-                    SectionCard {
-                        Text(
-                            text = if (isAr) "لغة شاشة التلفزيون (IPVIO TV)" else "TV Display Language",
-                            color = IpvioColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            state.tvLangs.available.forEach { tl ->
-                                FilterChip(
-                                    selected = state.tvLangs.current == tl.code,
-                                    onClick = { onSelectTvLanguage(tl.code) },
-                                    label = { Text(tl.name.ifBlank { tl.code }) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 6. Full Playlists Manager + Primary Pin + Add M3U / Xtream / Stalker
-            item {
-                SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isAr) "إدارة القوائم والاشتراكات (Playlists)" else "TV Playlists & Subscriptions",
-                            color = IpvioColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        IconButton(onClick = onRefreshPlaylists) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = IpvioColors.Accent)
-                        }
-                    }
-
+                SectionCard(modifier = Modifier.fillMaxWidth()) {
                     val activePl = state.activePlaylist
                     val hasPrimary = state.primaryPlaylistIndex >= 0 || state.primaryPlaylistHost.isNotBlank()
                     val onPrimary = activePl != null && (
                         activePl.index == state.primaryPlaylistIndex ||
                             (state.primaryPlaylistHost.isNotBlank() && activePl.host == state.primaryPlaylistHost)
                         )
-
-                    if (hasPrimary && !onPrimary) {
-                        Spacer(Modifier.height(6.dp))
-                        Button(
-                            onClick = onReturnToPrimary,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = IpvioColors.AccentTint,
-                                contentColor = IpvioColors.Accent
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { showPlaylistsModal = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = IpvioColors.SurfaceRaised,
+                            border = BorderStroke(1.dp, if (onPrimary) IpvioColors.KeyYellow.copy(alpha = 0.6f) else IpvioColors.Hairline)
                         ) {
-                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isAr) "الرجوع فوراً للقائمة الأساسية" else "Return to Primary Playlist",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.playlists.forEach { pl ->
-                            val isPrimary = pl.index == state.primaryPlaylistIndex ||
-                                (state.primaryPlaylistHost.isNotBlank() && pl.host == state.primaryPlaylistHost)
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (pl.active) IpvioColors.AccentTint else IpvioColors.SurfaceRaised,
-                                border = BorderStroke(1.dp, if (pl.active) IpvioColors.Accent else IpvioColors.Hairline)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                StatusDot(color = IpvioColors.Accent, size = 7.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = ltrIsolate(
+                                        (if (onPrimary) "★ " else "") + (activePl?.name ?: state.currentDevice?.name ?: "IPVIO TV")
+                                    ),
+                                    color = IpvioColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (state.tvLangs.available.isNotEmpty()) {
+                            val curLangLabel = state.tvLangs.available
+                                .firstOrNull { it.code == state.tvLangs.current }
+                                ?.name?.ifBlank { state.tvLangs.current }
+                                ?: state.tvLangs.current.ifBlank { if (isAr) "اللغة" else "TV Lang" }
+                            Box {
+                                Surface(
+                                    modifier = Modifier.clickable { tvLangExpanded = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = IpvioColors.AccentTint,
+                                    border = BorderStroke(1.dp, IpvioColors.Accent.copy(alpha = 0.5f))
+                                ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        StatusDot(
-                                            color = if (pl.active) IpvioColors.Accent else IpvioColors.TextMuted,
-                                            size = 9.dp
+                                        Icon(
+                                            Icons.Rounded.Translate,
+                                            contentDescription = if (isAr) "لغة التلفزيون" else "TV Language",
+                                            tint = IpvioColors.Accent,
+                                            modifier = Modifier.size(14.dp)
                                         )
-                                        Spacer(Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = (if (isPrimary) "★ " else "") + pl.name,
-                                                color = IpvioColors.TextPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val sub = buildList {
-                                                if (pl.isXtream) add("Xtream") else add("M3U")
-                                                if (pl.host.isNotBlank()) add(ltrIsolate(pl.host))
-                                                if (pl.user.isNotBlank()) add(ltrIsolate(pl.user))
-                                            }.joinToString(" • ")
-                                            Text(sub, color = IpvioColors.TextMuted, fontSize = 11.sp, maxLines = 1)
-                                        }
-                                        if (!pl.active) {
-                                            FilledTonalButton(
-                                                onClick = { onSwitchPlaylist(pl.index) },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                            ) {
-                                                Text(if (isAr) "تفعيل" else "Use", fontSize = 12.sp)
-                                            }
-                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = curLangLabel,
+                                            color = IpvioColors.Accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
                                     }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
-                                    ) {
-                                        TextButton(onClick = { onPinPrimaryPlaylist(pl) }) {
-                                            Icon(
-                                                imageVector = if (isPrimary) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                contentDescription = null,
-                                                tint = IpvioColors.KeyYellow,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = if (isAr) "أساسية" else "Primary",
-                                                color = IpvioColors.KeyYellow,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                        TextButton(onClick = { renamingPl = pl }) {
-                                            Text(if (isAr) "تسمية" else "Rename", fontSize = 11.sp)
-                                        }
-                                        if (pl.isXtream) {
-                                            TextButton(onClick = { editingXtreamPl = pl }) {
-                                                Text("Xtream", fontSize = 11.sp, color = IpvioColors.AccentSoft)
+                                }
+                                DropdownMenu(
+                                    expanded = tvLangExpanded,
+                                    onDismissRequest = { tvLangExpanded = false }
+                                ) {
+                                    state.tvLangs.available.forEach { tl ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = tl.name.ifBlank { tl.code },
+                                                    fontWeight = if (state.tvLangs.current == tl.code) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (state.tvLangs.current == tl.code) IpvioColors.Accent else IpvioColors.TextPrimary
+                                                )
+                                            },
+                                            onClick = {
+                                                tvLangExpanded = false
+                                                onSelectTvLanguage(tl.code)
                                             }
-                                        }
-                                        IconButton(onClick = { deletingPl = pl }, modifier = Modifier.size(32.dp)) {
-                                            Icon(
-                                                Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Delete",
-                                                tint = IpvioColors.Danger,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = IpvioColors.Hairline)
-                    Spacer(Modifier.height(12.dp))
-
-                    Text(
-                        text = if (isAr) "إضافة قائمة جديدة للتلفزيون" else "Send New Playlist to TV",
-                        color = IpvioColors.TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = addType == 0, onClick = { addType = 0 }, label = { Text("M3U URL") })
-                        FilterChip(selected = addType == 1, onClick = { addType = 1 }, label = { Text("Xtream") })
-                        FilterChip(selected = addType == 2, onClick = { addType = 2 }, label = { Text("Stalker") })
-                    }
-                    Spacer(Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = plName,
-                        onValueChange = { plName = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(if (isAr) "اسم القائمة (اختياري)" else "Playlist Name (optional)") }
-                    )
-                    Spacer(Modifier.height(8.dp))
-
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            when (addType) {
-                                0 -> {
-                                    OutlinedTextField(
-                                        value = m3uUrl,
-                                        onValueChange = { m3uUrl = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        label = { Text("http://.../playlist.m3u") }
-                                    )
-                                }
-                                1 -> {
-                                    OutlinedTextField(
-                                        value = xtHost,
-                                        onValueChange = { xtHost = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        label = { Text("Server (http://host:port)") }
-                                    )
-                                    OutlinedTextField(
-                                        value = xtUser,
-                                        onValueChange = { xtUser = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        label = { Text("Username") }
-                                    )
-                                    OutlinedTextField(
-                                        value = xtPass,
-                                        onValueChange = { xtPass = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        label = { Text("Password") },
-                                        visualTransformation = PasswordVisualTransformation()
-                                    )
-                                }
-                                else -> {
-                                    OutlinedTextField(
-                                        value = stPortal,
-                                        onValueChange = { stPortal = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        label = { Text("Portal URL (http://.../c/)") }
-                                    )
-                                    OutlinedTextField(
-                                        value = stMac,
-                                        onValueChange = { stMac = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        label = { Text("MAC (00:1A:79:...)") }
-                                    )
-                                }
+                    if (hasPrimary && !onPrimary) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onReturnToPrimary() },
+                            shape = RoundedCornerShape(10.dp),
+                            color = IpvioColors.AccentTint,
+                            border = BorderStroke(1.dp, IpvioColors.Accent.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = IpvioColors.KeyYellow, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (isAr) "الرجوع للقائمة الأساسية" else "Return to Primary Playlist",
+                                    color = IpvioColors.Accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            when (addType) {
-                                0 -> {
-                                    onSendM3u(m3uUrl, plName)
-                                    m3uUrl = ""
-                                }
-                                1 -> {
-                                    onSendXtream(xtHost, xtUser, xtPass, plName)
-                                    xtPass = ""
-                                }
-                                else -> {
-                                    onSendStalker(stPortal, stMac, plName)
-                                }
-                            }
-                            plName = ""
-                        },
-                        enabled = !state.isSendingPlaylist,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = IpvioColors.Accent,
-                            contentColor = IpvioColors.FocusInk
-                        )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "إرسال للتلفزيون" else "Send to TV", fontWeight = FontWeight.Bold)
+                        CompactActionTile(
+                            modifier = Modifier.weight(1f),
+                            icon = Icons.Rounded.Category,
+                            label = if (isAr) "التصنيفات (${state.managedCategories.size})" else "Categories (${state.managedCategories.size})",
+                            onClick = {
+                                onLoadManagedCats(state.managedArea)
+                                showFullCategoriesModal = true
+                            }
+                        )
+                        CompactActionTile(
+                            modifier = Modifier.weight(1f),
+                            icon = Icons.Rounded.QueueMusic,
+                            label = if (isAr) "القوائم (${state.playlists.size})" else "Playlists (${state.playlists.size})",
+                            onClick = {
+                                onRefreshPlaylists()
+                                showPlaylistsModal = true
+                            }
+                        )
+                        CompactActionTile(
+                            modifier = Modifier.weight(1f),
+                            icon = Icons.Rounded.AddCircleOutline,
+                            label = if (isAr) "إضافة قائمة +" else "Add Playlist +",
+                            accent = true,
+                            onClick = { showAddPlaylistModal = true }
+                        )
                     }
                 }
             }
+        }
 
-            // 7. Parental / +18 Filter (/api/adult)
-            item {
-                SectionCard {
+        // Card 2 — Appearance & Language (2 compact rows: segmented AR/EN + horizontal LazyRow of 5 themes)
+        item {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = if (isAr) "الرقابة العائلية (+18 Adult Filter)" else "Parental / +18 Filter",
+                        text = if (isAr) "لغة التطبيق" else "App Language",
                         color = IpvioColors.TextPrimary,
-                        fontSize = 15.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.height(6.dp))
-                    SettingSwitchRow(
-                        title = if (isAr) "إخفاء تصنيفات البالغين (+18)" else "Hide Adult (+18) Content",
-                        subtitle = if (state.adultState.pinSet) {
-                            if (isAr) "محمي برمز PIN على التلفزيون" else "Protected by TV PIN"
-                        } else {
-                            if (isAr) "تصفية القنوات والأفلام غير العائلية" else "Filter adult categories on TV"
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            val selected = state.appLanguage == lang
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectAppLanguage(lang) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) IpvioColors.AccentTint else IpvioColors.SurfaceRaised,
+                                border = BorderStroke(1.dp, if (selected) IpvioColors.Accent else IpvioColors.Hairline)
+                            ) {
+                                Text(
+                                    text = if (isAr) lang.labelAr else lang.labelEn,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    color = if (selected) IpvioColors.Accent else IpvioColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(AppThemeId.entries, key = { it.id }) { t ->
+                        val selected = state.themeId == t
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { onSelectTheme(t) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (selected) IpvioColors.AccentTint else IpvioColors.SurfaceRaised,
+                            border = BorderStroke(1.dp, if (selected) IpvioColors.Accent else IpvioColors.Hairline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(t.swatch)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isAr) t.titleAr else t.titleEn,
+                                    color = if (selected) IpvioColors.Accent else IpvioColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card 3 — Remote & Notifications (1 compact card: 7 switches + inline Test button)
+        item {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = IpvioColors.Accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isAr) "الريموت والإشعارات" else "Remote & Alerts",
+                            color = IpvioColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !IpvioNotificationHelper.canPost(context)
+                            ) {
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onSendTestNotif()
+                            }
                         },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp),
+                        border = BorderStroke(1.dp, IpvioColors.Accent),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (isAr) "تجربة" else "Test",
+                            color = IpvioColors.Accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                SettingSwitchRow(
+                    title = if (isAr) "ريموت سريع في شاشة القفل والإشعارات" else "Quick Remote Notification",
+                    checked = state.quickRemoteNotif,
+                    onToggle = onToggleQuickRemoteNotif
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                SettingSwitchRow(
+                    title = if (isAr) "تنبيهات المباريات ومؤقت النوم" else "Match Kickoff & Sleep Alerts",
+                    checked = state.smartAlertsNotif,
+                    onToggle = onToggleSmartAlertsNotif
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                SettingSwitchRow(
+                    title = if (isAr) "اتصال تلقائي عند الفتح" else "Auto-connect on launch",
+                    checked = state.autoConnect,
+                    onToggle = onToggleAutoConnect
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                SettingSwitchRow(
+                    title = if (isAr) "اهتزاز لمسي للأزرار (Haptics)" else "Tactile Haptic Feedback",
+                    checked = state.hapticsEnabled,
+                    onToggle = onToggleHaptics
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                SettingSwitchRow(
+                    title = if (isAr) "إبقاء الشاشة مضاءة" else "Keep Screen Awake",
+                    checked = state.keepScreenOn,
+                    onToggle = onToggleKeepScreenOn
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                SettingSwitchRow(
+                    title = if (isAr) "التحكم بصوت التلفزيون من أزرار الهاتف" else "Hardware Volume Buttons Control TV",
+                    checked = state.hardwareVolumeControl,
+                    onToggle = onToggleHardwareVolume
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                SettingSwitchRow(
+                    title = if (isAr) "وضع لوحة اللمس (Touchpad)" else "Swipe Touchpad Mode",
+                    checked = state.touchpadMode,
+                    onToggle = onToggleTouchpad
+                )
+            }
+        }
+
+        // Card 4 — Privacy, Data & Connection
+        item {
+            SectionCard {
+                if (state.isConnected) {
+                    SettingSwitchRow(
+                        title = if (isAr) "الرقابة العائلية (+18)" else "Parental Filter (+18)",
+                        subtitle = if (state.adultState.pinSet) {
+                            if (isAr) "محمي برمز PIN" else "PIN protected"
+                        } else "",
                         checked = state.adultState.hidden,
                         onToggle = {
                             val nextHide = !state.adultState.hidden
@@ -883,101 +708,102 @@ fun SetupScreen(
                             else onSetAdultHidden(nextHide, "")
                         }
                     )
+                    HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                    Spacer(Modifier.height(6.dp))
                 }
-            }
-
-            // 8. Settings Backup & Restore (SAF JSON — zero storage permissions)
-            if (onBuildBackupJson != null && onRestoreBackupJson != null) {
-                item {
-                    SectionCard {
+                if (onBuildBackupJson != null && onRestoreBackupJson != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = if (isAr) "النسخ الاحتياطي والاستعادة (JSON)" else "Settings Backup & Restore (JSON)",
+                            text = if (isAr) "النسخ الاحتياطي (JSON)" else "Backup (JSON)",
                             color = IpvioColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (isAr)
-                                "تصدير أو استيراد إعدادات التطبيق والأجهزة المحفوظة (بدون رموز PIN افتراضياً)"
-                            else
-                                "Export or import app preferences & saved TVs (PINs excluded by default)",
-                            color = IpvioColors.TextSecondary,
-                            fontSize = 12.sp
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = { exportBackupLauncher.launch("ipvio-remote-pro-backup.json") },
-                                modifier = Modifier.weight(1f),
-                                border = BorderStroke(1.dp, IpvioColors.Accent)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(32.dp),
+                                border = BorderStroke(1.dp, IpvioColors.Accent),
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp), tint = IpvioColors.Accent)
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isAr) "تصدير" else "Export", color = IpvioColors.Accent)
+                                Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(14.dp), tint = IpvioColors.Accent)
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isAr) "تصدير" else "Export", color = IpvioColors.Accent, fontSize = 11.sp)
                             }
                             OutlinedButton(
                                 onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
-                                modifier = Modifier.weight(1f),
-                                border = BorderStroke(1.dp, IpvioColors.Hairline)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(32.dp),
+                                border = BorderStroke(1.dp, IpvioColors.Hairline),
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = IpvioColors.TextPrimary)
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isAr) "استيراد" else "Import", color = IpvioColors.TextPrimary)
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(14.dp), tint = IpvioColors.TextPrimary)
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isAr) "استيراد" else "Import", color = IpvioColors.TextPrimary, fontSize = 11.sp)
                             }
                         }
                     }
                 }
-            }
-
-            // 9. About, Local Companion Disclaimer, Developer & Voluntary Support
-            item {
-                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                val devPhone = "01019584594"
-                val devEmail = "yousefzaky25@outlook.com"
-                SectionCard {
-                    Text(
-                        text = if (isAr) "عن التطبيق والمطور" else "About & Developer",
-                        color = IpvioColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = ltrIsolate("IPVIO Remote Pro v${BuildConfig.VERSION_NAME} (com.ipvio.remote.pro)"),
-                        color = IpvioColors.Accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = if (isAr)
-                            "إخلاء مسؤولية: هذا التطبيق ريموت تحكم محلي عبر الـ Wi-Fi فقط، ولا يستضيف أو يوفّر أو يبيع أي قنوات أو أفلام أو قوائم تشغيل."
-                        else
-                            "Disclaimer: IPVIO Remote Pro is a local Wi-Fi remote control companion app only. It does not host, provide, or sell any media content, channels, or playlists.",
-                        color = IpvioColors.TextSecondary,
-                        fontSize = 12.sp
-                    )
+                if (state.isConnected) {
                     Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = IpvioColors.Hairline)
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (isAr) "المطور: En. Youssef Reda" else "Developer: En. Youssef Reda",
-                        color = IpvioColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = ltrIsolate("© 2026 En. Youssef Reda — All Rights Reserved"),
-                        color = IpvioColors.TextMuted,
-                        fontSize = 11.sp
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedButton(
+                        onClick = onDisconnect,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp),
+                        border = BorderStroke(1.dp, IpvioColors.Danger),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        OutlinedButton(
+                        Icon(Icons.Rounded.LinkOff, contentDescription = null, tint = IpvioColors.Danger, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isAr) "قطع الاتصال بالتلفزيون" else "Disconnect TV",
+                            color = IpvioColors.Danger,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Card 5 — About, Developer & Support (Collapsible, collapsed by default)
+        item {
+            val clipboard = LocalClipboardManager.current
+            val devPhone = "01019584594"
+            val devEmail = "yousefzaky25@outlook.com"
+            SectionCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { aboutExpanded = !aboutExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ltrIsolate("IPVIO Remote Pro v${BuildConfig.VERSION_NAME}"),
+                            color = IpvioColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "En. Youssef Reda",
+                            color = IpvioColors.Accent,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
                             onClick = {
                                 runCatching {
                                     context.startActivity(
@@ -988,12 +814,11 @@ fun SetupScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                            border = BorderStroke(1.dp, IpvioColors.Hairline)
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Text(if (isAr) "واتساب" else "WhatsApp", fontSize = 12.sp, color = IpvioColors.TextPrimary)
+                            Icon(Icons.Rounded.Chat, contentDescription = "WhatsApp", tint = IpvioColors.Accent, modifier = Modifier.size(18.dp))
                         }
-                        OutlinedButton(
+                        IconButton(
                             onClick = {
                                 runCatching {
                                     context.startActivity(
@@ -1004,12 +829,11 @@ fun SetupScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                            border = BorderStroke(1.dp, IpvioColors.Hairline)
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Text(if (isAr) "اتصال" else "Call", fontSize = 12.sp, color = IpvioColors.TextPrimary)
+                            Icon(Icons.Rounded.Call, contentDescription = "Call", tint = IpvioColors.TextPrimary, modifier = Modifier.size(18.dp))
                         }
-                        OutlinedButton(
+                        IconButton(
                             onClick = {
                                 runCatching {
                                     context.startActivity(
@@ -1020,73 +844,438 @@ fun SetupScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Rounded.Email, contentDescription = "Email", tint = IpvioColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(devPhone))
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (isAr) "تم نسخ رقم فودافون كاش" else "Vodafone Cash number copied",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Vodafone Cash", tint = IpvioColors.KeyYellow, modifier = Modifier.size(17.dp))
+                        }
+                        Icon(
+                            imageVector = if (aboutExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (aboutExpanded) "Collapse" else "Expand",
+                            tint = IpvioColors.TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = aboutExpanded) {
+                    Column(modifier = Modifier.padding(top = 10.dp)) {
+                        HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = if (isAr)
+                                "إخلاء مسؤولية: هذا التطبيق ريموت تحكم محلي عبر الـ Wi-Fi فقط، ولا يستضيف أو يوفّر أو يبيع أي قنوات أو أفلام أو قوائم تشغيل."
+                            else
+                                "Disclaimer: IPVIO Remote Pro is a local Wi-Fi remote control companion app only. It does not host, provide, or sell any media content, channels, or playlists.",
+                            color = IpvioColors.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = ltrIsolate("© 2026 En. Youssef Reda — All Rights Reserved"),
+                            color = IpvioColors.TextMuted,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = ltrIsolate("WhatsApp: +201019584594 • $devEmail"),
+                            color = IpvioColors.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = IpvioColors.SurfaceRaised,
                             border = BorderStroke(1.dp, IpvioColors.Hairline)
                         ) {
-                            Text(if (isAr) "بريد" else "Email", fontSize = 12.sp, color = IpvioColors.TextPrimary)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = IpvioColors.SurfaceRaised,
-                        border = BorderStroke(1.dp, IpvioColors.Hairline)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Donate For Support Me 🙏",
-                                    color = IpvioColors.TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (isAr)
-                                        "دعم تطوعي 100% فقط (لا يفتح مزايا مدفوعة) • فودافون كاش: ${ltrIsolate(devPhone)}"
-                                    else
-                                        "100% voluntary tip only (unlocks no paid features) • Vodafone Cash: ${ltrIsolate(devPhone)}",
-                                    color = IpvioColors.TextSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(devPhone))
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        if (isAr) "تم نسخ رقم فودافون كاش" else "Vodafone Cash number copied",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(if (isAr) "نسخ" else "Copy", color = IpvioColors.Accent, fontWeight = FontWeight.Bold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Donate For Support Me 🙏",
+                                        color = IpvioColors.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isAr)
+                                            "دعم تطوعي 100% فقط (لا يفتح مزايا مدفوعة) • فودافون كاش: ${ltrIsolate(devPhone)}"
+                                        else
+                                            "100% voluntary tip only (unlocks no paid features) • Vodafone Cash: ${ltrIsolate(devPhone)}",
+                                        color = IpvioColors.TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(devPhone))
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (isAr) "تم نسخ رقم فودافون كاش" else "Vodafone Cash number copied",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                ) {
+                                    Text(if (isAr) "نسخ" else "Copy", color = IpvioColors.Accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            // 10. Disconnect
-            item {
-                OutlinedButton(
-                    onClick = onDisconnect,
+@Composable
+private fun CompactActionTile(
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    accent: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() },
+        shape = RoundedCornerShape(14.dp),
+        color = if (accent) IpvioColors.AccentTint else IpvioColors.SurfaceRaised,
+        border = BorderStroke(1.dp, if (accent) IpvioColors.Accent else IpvioColors.Hairline)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (accent) IpvioColors.Accent else IpvioColors.TextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = label,
+                color = if (accent) IpvioColors.Accent else IpvioColors.TextPrimary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsSheetDialog(
+    state: UiState,
+    onRefresh: () -> Unit,
+    onSwitchPlaylist: (Int) -> Unit,
+    onPinPrimaryPlaylist: (PlaylistItem) -> Unit,
+    onReturnToPrimary: () -> Unit,
+    onRenameClick: (PlaylistItem) -> Unit,
+    onEditXtreamClick: (PlaylistItem) -> Unit,
+    onDeleteClick: (PlaylistItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isAr = state.isAr
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.84f),
+            shape = RoundedCornerShape(22.dp),
+            color = IpvioColors.Surface,
+            border = BorderStroke(1.dp, IpvioColors.Hairline)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, IpvioColors.Danger),
-                    shape = RoundedCornerShape(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.LinkOff, contentDescription = null, tint = IpvioColors.Danger)
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isAr) "قطع الاتصال بالتلفزيون الحالي" else "Disconnect from Current TV",
-                        color = IpvioColors.Danger,
+                        text = if (isAr) "إدارة القوائم والاشتراكات" else "TV Playlists & Subscriptions",
+                        color = IpvioColors.TextPrimary,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onRefresh) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = IpvioColors.Accent)
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = IpvioColors.TextSecondary)
+                        }
+                    }
+                }
+
+                val activePl = state.activePlaylist
+                val hasPrimary = state.primaryPlaylistIndex >= 0 || state.primaryPlaylistHost.isNotBlank()
+                val onPrimary = activePl != null && (
+                    activePl.index == state.primaryPlaylistIndex ||
+                        (state.primaryPlaylistHost.isNotBlank() && activePl.host == state.primaryPlaylistHost)
+                    )
+                if (hasPrimary && !onPrimary) {
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = onReturnToPrimary,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = IpvioColors.AccentTint,
+                            contentColor = IpvioColors.Accent
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isAr) "الرجوع فوراً للقائمة الأساسية" else "Return to Primary Playlist", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(state.playlists, key = { it.index }) { pl ->
+                        val isPrimary = pl.index == state.primaryPlaylistIndex ||
+                            (state.primaryPlaylistHost.isNotBlank() && pl.host == state.primaryPlaylistHost)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (pl.active) IpvioColors.AccentTint else IpvioColors.SurfaceRaised,
+                            border = BorderStroke(1.dp, if (pl.active) IpvioColors.Accent else IpvioColors.Hairline)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StatusDot(
+                                        color = if (pl.active) IpvioColors.Accent else IpvioColors.TextMuted,
+                                        size = 9.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = (if (isPrimary) "★ " else "") + pl.name,
+                                            color = IpvioColors.TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val sub = buildList {
+                                            if (pl.isXtream) add("Xtream") else add("M3U")
+                                            if (pl.host.isNotBlank()) add(pl.host)
+                                            if (pl.user.isNotBlank()) add(pl.user)
+                                        }.joinToString(" • ")
+                                        Text(
+                                            text = ltrIsolate(sub),
+                                            color = IpvioColors.TextMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (!pl.active) {
+                                        FilledTonalButton(
+                                            onClick = { onSwitchPlaylist(pl.index) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(if (isAr) "تفعيل" else "Use", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { onPinPrimaryPlaylist(pl) }) {
+                                        Icon(
+                                            imageVector = if (isPrimary) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                            contentDescription = null,
+                                            tint = IpvioColors.KeyYellow,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (isAr) "أساسية" else "Primary", color = IpvioColors.KeyYellow, fontSize = 11.sp)
+                                    }
+                                    TextButton(onClick = { onRenameClick(pl) }) {
+                                        Text(if (isAr) "تسمية" else "Rename", fontSize = 11.sp)
+                                    }
+                                    if (pl.isXtream) {
+                                        TextButton(onClick = { onEditXtreamClick(pl) }) {
+                                            Text("Xtream", fontSize = 11.sp, color = IpvioColors.AccentSoft)
+                                        }
+                                    }
+                                    IconButton(onClick = { onDeleteClick(pl) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = IpvioColors.Danger, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddPlaylistSheetDialog(
+    isAr: Boolean,
+    isSending: Boolean,
+    addType: Int,
+    onSelectType: (Int) -> Unit,
+    plName: String,
+    onNameChange: (String) -> Unit,
+    m3uUrl: String,
+    onM3uUrlChange: (String) -> Unit,
+    xtHost: String,
+    onXtHostChange: (String) -> Unit,
+    xtUser: String,
+    onXtUserChange: (String) -> Unit,
+    xtPass: String,
+    onXtPassChange: (String) -> Unit,
+    stPortal: String,
+    onStPortalChange: (String) -> Unit,
+    stMac: String,
+    onStMacChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .wrapContentHeight(),
+            shape = RoundedCornerShape(22.dp),
+            color = IpvioColors.Surface,
+            border = BorderStroke(1.dp, IpvioColors.Hairline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isAr) "إضافة قائمة جديدة للتلفزيون" else "Send New Playlist to TV",
+                        color = IpvioColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = IpvioColors.TextSecondary)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = addType == 0, onClick = { onSelectType(0) }, label = { Text("M3U URL") })
+                    FilterChip(selected = addType == 1, onClick = { onSelectType(1) }, label = { Text("Xtream") })
+                    FilterChip(selected = addType == 2, onClick = { onSelectType(2) }, label = { Text("Stalker") })
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = plName,
+                    onValueChange = onNameChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(if (isAr) "اسم القائمة (اختياري)" else "Playlist Name (optional)") }
+                )
+                Spacer(Modifier.height(8.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when (addType) {
+                            0 -> OutlinedTextField(
+                                value = m3uUrl,
+                                onValueChange = onM3uUrlChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                label = { Text("http://.../playlist.m3u") }
+                            )
+                            1 -> {
+                                OutlinedTextField(
+                                    value = xtHost,
+                                    onValueChange = onXtHostChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text("Server (http://host:port)") }
+                                )
+                                OutlinedTextField(
+                                    value = xtUser,
+                                    onValueChange = onXtUserChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text("Username") }
+                                )
+                                OutlinedTextField(
+                                    value = xtPass,
+                                    onValueChange = onXtPassChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text("Password") },
+                                    visualTransformation = PasswordVisualTransformation()
+                                )
+                            }
+                            else -> {
+                                OutlinedTextField(
+                                    value = stPortal,
+                                    onValueChange = onStPortalChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text("Portal URL (http://.../c/)") }
+                                )
+                                OutlinedTextField(
+                                    value = stMac,
+                                    onValueChange = onStMacChange,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text("MAC (00:1A:79:...)") }
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onSubmit,
+                    enabled = !isSending,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = IpvioColors.Accent,
+                        contentColor = IpvioColors.FocusInk
+                    )
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isAr) "إرسال للتلفزيون" else "Send to TV", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1336,25 +1525,42 @@ private fun FullCategoriesManagerDialog(
 @Composable
 fun SettingSwitchRow(
     title: String,
-    subtitle: String,
+    subtitle: String = "",
     checked: Boolean,
     onToggle: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 44.dp)
             .clickable { onToggle() }
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, color = IpvioColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(text = subtitle, color = IpvioColors.TextSecondary, fontSize = 12.sp)
+            Text(
+                text = title,
+                color = IpvioColors.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = IpvioColors.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
+            modifier = Modifier.scale(0.86f),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = IpvioColors.FocusInk,
                 checkedTrackColor = IpvioColors.Accent
