@@ -47,21 +47,21 @@ jobs:
 
       - name: Prepare Release Assets
         run: |
-          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.2.1.apk
-          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.2.1-debug.apk
-          cp app/build/outputs/bundle/release/app-release.aab IPVIO-Remote-Pro-v1.2.1.aab
-          cp app/build/outputs/mapping/release/mapping.txt mapping-v1.2.1.txt
-          ls -lh IPVIO-Remote-Pro-v1.2.1* mapping-v1.2.1.txt
+          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.2.2.apk
+          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.2.2-debug.apk
+          cp app/build/outputs/bundle/release/app-release.aab IPVIO-Remote-Pro-v1.2.2.aab
+          cp app/build/outputs/mapping/release/mapping.txt mapping-v1.2.2.txt
+          ls -lh IPVIO-Remote-Pro-v1.2.2* mapping-v1.2.2.txt
 
       - name: Upload APK, AAB & R8 Mapping Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: IPVIO-Remote-Pro-v1.2.1
+          name: IPVIO-Remote-Pro-v1.2.2
           path: |
-            IPVIO-Remote-Pro-v1.2.1.apk
-            IPVIO-Remote-Pro-v1.2.1-debug.apk
-            IPVIO-Remote-Pro-v1.2.1.aab
-            mapping-v1.2.1.txt
+            IPVIO-Remote-Pro-v1.2.2.apk
+            IPVIO-Remote-Pro-v1.2.2-debug.apk
+            IPVIO-Remote-Pro-v1.2.2.aab
+            mapping-v1.2.2.txt
 
       - name: Publish Direct Download GitHub Release
         if: github.ref == 'refs/heads/main'
@@ -69,28 +69,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat <<'EOF' > release_notes.md
-          ### IPVIO Remote Pro v1.2.1 (`com.ipvio.remote.pro`)
+          ### IPVIO Remote Pro v1.2.2 (`com.ipvio.remote.pro`, `versionCode = 5`)
 
-          **Compact Setup Redesign, RTL Fixes & Transport Bar Polish**
+          **Additive Pro Features & Play-Store-Safe Update Checker**
 
-          - **تصحيح اتجاه العنوان في الوضع العربي (`RTL`)**: عرض `IPVIO Remote Pro` بالترتيب الصحيح في الشريط العلوي دائماً (`LTR`).
-          - **إعادة تصميم شاشة الإعدادات (Compact 5-Card Layout بدون فقدان أي ميزة)**:
-            - **بطاقة TV Hub سريعة**: اسم القائمة النشطة + قائمة منسدلة مضغوطة للغة التلفزيون + 3 أزرار متساوية (`التصنيفات`، `القوائم`، `إضافة قائمة +`) تفتح نوافذ كاملة بدون إطالة الصفحة.
-            - **بطاقة المظهر واللغة**: لغة التطبيق (`العربية | English`) + شريط أفقي `LazyRow` يضم الثيمات الـ 5 في صف واحد.
-            - **بطاقة الريموت والإشعارات**: المفاتيح الـ 7 مضغوطة مع زر `تجربة` مدمج في العنوان.
-            - **بطاقة الخصوصية والبيانات والاتصال**: الرقابة الأبوية (`+18`)، تصدير/استيراد `JSON` عبر `SAF`، وزر قطع الاتصال.
-            - **بطاقة عن التطبيق والمطور والدعم (قابلة للطي)**: مطوية افتراضياً مع 4 أيقونات سريعة في الشريط العلوي (`واتساب، اتصال، بريد، نسخ فودافون كاش`).
-          - **إصلاح ترتيب بيانات القوائم في `RTL`**: تغليف السطر بـ `ltrIsolate(...)` ليظهر `Xtream • host • user` بشكل سليم.
-          - **تحسين شريط التشغيل في الريموت**: تكبير زر **Play/Pause** الأوسط إلى `58dp` (أيقونة `28dp`) وتمييز زر **كتم الصوت (Mute)** بصرياً عند الضغط عليه.
-          - **جاهزية Google Play مستمرة**: `R8 Minification & Shrinking`، `enableSplit = false`، `app-release.aab` و`mapping-v1.2.1.txt`، والتوقيع عبر `GitHub Secrets`.
+          - **منظّف بادئات الدول والتصنيفات (`Smart Country / Prefix Cleaner`)**: شريط أفقي داخل مدير التصنيفات الكامل (`AR`, `EG`, `FR`, `TR`...) مع نافذة تأكيد **إخفاء المجموعة / إظهار المجموعة** بتأخير لطيف `100ms` بين الطلبات.
+          - **لقطة المفضلة والتصنيفات المخفية محلياً (`Local Snapshot`)**: حفظ واستعادة المفضلة والتصنيفات المخفية (`live` / `movie` / `series`) لكل جهاز مباشرة من بطاقة الخصوصية والبيانات.
+          - **التريلر و`IMDb` السريع**: أزرار مباشرة أسفل زر التشغيل في نافذة تفاصيل الفيلم/المسلسل للبحث في YouTube أو IMDb.
+          - **مقترح المشاهدة العشوائي (`Surprise Me`)**: بطاقة سريعة في أعلى شاشة الرئيسية لاختيار مباراة مباشرة أو فيلم/عنصر عشوائي.
+          - **فحص صحة القوائم (`Playlist Health & Ping`)**: زر فحص سريع (`HEAD → GET`) يعرض `Online • ms` أو `Unreachable` بدون إظهار أي بيانات دخول.
+          - **مدقق التحديثات المتوافق مع Google Play (`UpdateChecker`)**: يفحص `releases/latest` ويفتح المتصفح فقط (بدون `REQUEST_INSTALL_PACKAGES`).
           EOF
-          gh release delete v1.2.1 --cleanup-tag -y 2>/dev/null || true
-          gh release create v1.2.1 \
-            IPVIO-Remote-Pro-v1.2.1.apk \
-            IPVIO-Remote-Pro-v1.2.1-debug.apk \
-            IPVIO-Remote-Pro-v1.2.1.aab \
-            mapping-v1.2.1.txt \
-            --title "IPVIO Remote Pro v1.2.1 — Compact Setup, RTL Fixes & Transport Polish" \
+          gh release delete v1.2.2 --cleanup-tag -y 2>/dev/null || true
+          gh release create v1.2.2 \
+            IPVIO-Remote-Pro-v1.2.2.apk \
+            IPVIO-Remote-Pro-v1.2.2-debug.apk \
+            IPVIO-Remote-Pro-v1.2.2.aab \
+            mapping-v1.2.2.txt \
+            --title "IPVIO Remote Pro v1.2.2 — Prefix Cleaner, Snapshots, Trailer/IMDb, Surprise Me & Ping" \
             --notes-file release_notes.md \
             --latest
           rm -f release_notes.md
