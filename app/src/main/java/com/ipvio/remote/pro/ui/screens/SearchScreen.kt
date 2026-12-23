@@ -1,5 +1,10 @@
 package com.ipvio.remote.pro.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -194,6 +199,18 @@ fun SearchScreen(
 
         Spacer(Modifier.height(8.dp))
 
+        // Bilingual voice search (ar-EG / en-US) using Android's built-in RecognizerIntent (zero extra SDKs)
+        val voiceLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult()
+        ) { res ->
+            if (res.resultCode == Activity.RESULT_OK) {
+                val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                if (!spoken.isNullOrBlank()) {
+                    onQueryChange(spoken)
+                }
+            }
+        }
+
         // Search input
         OutlinedTextField(
             value = state.searchQuery,
@@ -205,9 +222,27 @@ fun SearchScreen(
                 Icon(Icons.Rounded.Search, contentDescription = null, tint = IpvioColors.Accent)
             },
             trailingIcon = {
-                if (state.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = IpvioColors.TextSecondary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        runCatching {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isAr) "ar-EG" else "en-US")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, if (isAr) "قل اسم القناة أو الفيلم" else "Speak channel or movie name")
+                            }
+                            voiceLauncher.launch(intent)
+                        }
+                    }) {
+                        Icon(
+                            Icons.Rounded.Mic,
+                            contentDescription = if (isAr) "بحث صوتي" else "Voice search",
+                            tint = IpvioColors.Accent
+                        )
+                    }
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = IpvioColors.TextSecondary)
+                        }
                     }
                 }
             },

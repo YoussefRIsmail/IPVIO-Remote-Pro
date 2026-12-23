@@ -171,23 +171,28 @@ object IpvioNotificationHelper {
                 )
             }
         } else {
-            // Live TV / Idle mode: Mute | Play/Pause | CH+
+            // Live TV / Idle mode: CH- | CH+ | Mute
+            builder.addAction(
+                0,
+                if (isAr) "قناة -" else "CH -",
+                actionPendingIntent(context, 207, RemoteActionReceiver.ACTION_CH_DOWN, device, "", playback.active)
+            )
+            builder.addAction(
+                0,
+                if (isAr) "قناة +" else "CH +",
+                actionPendingIntent(context, 206, RemoteActionReceiver.ACTION_CH_UP, device, "", playback.active)
+            )
             builder.addAction(
                 0,
                 if (isAr) "🔇 كتم" else "🔇 Mute",
                 actionPendingIntent(context, 204, RemoteActionReceiver.ACTION_MUTE, device, "", playback.active)
             )
-            builder.addAction(
-                0,
-                if (isAr) "⏯ تشغيل/إيقاف" else "⏯ Play/Pause",
-                actionPendingIntent(context, 205, RemoteActionReceiver.ACTION_PLAY_PAUSE, device, "", playback.active)
-            )
-            builder.addAction(
-                0,
-                if (isAr) "📺 قناة +" else "📺 CH +",
-                actionPendingIntent(context, 206, RemoteActionReceiver.ACTION_CH_UP, device, "", playback.active)
-            )
         }
+        builder.addAction(
+            0,
+            if (isAr) "✕ إخفاء" else "✕ Dismiss",
+            actionPendingIntent(context, 208, RemoteActionReceiver.ACTION_STOP_NOTIF, device, "", playback.active)
+        )
 
         runCatching {
             NotificationManagerCompat.from(context).notify(ID_QUICK_REMOTE, builder.build())

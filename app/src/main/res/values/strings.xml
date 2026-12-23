@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">IPVIO Remote Pro</string>
+    <string name="tile_remote_label">IPVIO Remote</string>
+    <string name="widget_remote_label">IPVIO Remote Quick Bar</string>
+    <string name="tab_connect">Connect</string>
+    <string name="tab_remote">Remote</string>
+    <string name="tab_search">Search</string>
+    <string name="tab_setup">Setup</string>
+    <string name="status_offline">Offline</string>
+    <string name="status_reconnecting">Reconnecting…</string>
+    <string name="disclaimer_text">IPVIO Remote Pro is a local Wi-Fi remote control companion app only. It does not host, provide, or sell any media content, channels, or playlists.</string>
+    <string name="camera_rationale">Camera is used strictly on-device to scan the TV pairing QR code. No photos are recorded or uploaded.</string>
+    <string name="notif_rationale">Notifications enable silent lock-screen remote controls, sleep timer countdown, and pinned match kickoff alerts.</string>
 </resources>

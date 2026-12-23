@@ -69,12 +69,6 @@ fun QrScannerDialog(
         hasCameraPerm = granted
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPerm) {
-            permLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -139,7 +133,10 @@ fun QrScannerDialog(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (isAr) "يلزم إذن الكاميرا لمسح رمز الـ QR" else "Camera permission is required to scan QR codes",
+                            text = if (isAr)
+                                "تُستخدم الكاميرا محلياً على جهازك فقط لمسح رمز الـ QR الخاص بالتلفزيون.\nلا يتم تسجيل أو رفع أي صور."
+                            else
+                                "Camera is used strictly on-device to scan the TV pairing QR code.\nNo photos are recorded or uploaded.",
                             color = IpvioColors.TextPrimary,
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center

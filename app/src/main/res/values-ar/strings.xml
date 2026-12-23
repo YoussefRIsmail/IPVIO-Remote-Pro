@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IPVIO Remote Pro</string>
+    <string name="tile_remote_label">ريموت IPVIO</string>
+    <string name="widget_remote_label">شريط ريموت IPVIO السريع</string>
+    <string name="tab_connect">الاتصال</string>
+    <string name="tab_remote">الريموت</string>
+    <string name="tab_search">البحث</string>
+    <string name="tab_setup">الإعدادات</string>
+    <string name="status_offline">غير متصل</string>
+    <string name="status_reconnecting">جاري إعادة الاتصال…</string>
+    <string name="disclaimer_text">تطبيق IPVIO Remote Pro هو ريموت تحكم محلي عبر الـ Wi-Fi فقط. لا يستضيف أو يوفّر أو يبيع أي محتوى إعلامي أو قنوات أو قوائم تشغيل.</string>
+    <string name="camera_rationale">تُستخدم الكاميرا محلياً على الجهاز فقط لمسح رمز QR الخاص بالتلفزيون. لا يتم تسجيل أو رفع أي صور.</string>
+    <string name="notif_rationale">تتيح الإشعارات شريط ريموت هادئ في شاشة القفل، وعداد مؤقت النوم، وتنبيهات انطلاق المباريات المثبّتة.</string>
+</resources>

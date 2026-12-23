@@ -35,6 +35,7 @@ data class UiState(
     val activeTab: AppTab = AppTab.REMOTE,
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
+    val isReconnecting: Boolean = false,
     val currentDevice: SavedDevice? = null,
     val latencyMs: Long = 0L,
     val savedDevices: List<SavedDevice> = emptyList(),
@@ -68,6 +69,7 @@ data class UiState(
     val pinPromptDevice: DiscoveredDevice? = null,
     val pinPromptWrongCode: Boolean = false,
     val showQrScanner: Boolean = false,
+    val pendingSharedM3uUrl: String? = null,
 
     // Playback, Sleep Timer & Colour Keys
     val playback: PlaybackState = PlaybackState(),
@@ -140,6 +142,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var lockoutJob: Job? = null
     private var sleepJob: Job? = null
     private var toastJob: Job? = null
+    private var skipCoalesceJob: Job? = null
+    private var pendingSkipDelta: Int = 0
     private var consecutivePollErrors = 0
 
     // Notification deduplication & throttling state
@@ -198,6 +202,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     lastNotifSignature = ""
                 } else if (prefs.quickRemoteNotif && !prevQuickNotif && _uiState.value.isConnected) {
                     syncQuickRemoteNotification(force = true)
+                }
+                if (prefs.smartAlertsNotif) {
+                    com.ipvio.remote.pro.workers.MatchAlertWorker.schedule(getApplication())
+                } else {
+                    com.ipvio.remote.pro.workers.MatchAlertWorker.cancel(getApplication())
                 }
             }
         }
@@ -402,6 +411,43 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Handles Android ACTION_SEND shared text: pairing links auto-pair, M3U URLs pre-fill Setup. */
+    fun handleSharedText(rawText: String) {
+        val trimmed = rawText.trim()
+        if (trimmed.isBlank()) return
+        val lower = trimmed.lowercase()
+        val isM3u = lower.contains(".m3u") || lower.contains("type=m3u") || lower.contains("get.php?")
+        if (isM3u && (lower.startsWith("http://") || lower.startsWith("https://"))) {
+            _uiState.update { it.copy(pendingSharedM3uUrl = trimmed, activeTab = AppTab.SETUP) }
+            flashStatus("تم استلام رابط قائمة M3U — راجعه وأرسله", "M3U link received — review & send in Setup")
+            return
+        }
+        if (trimmed.contains("/r") || trimmed.contains("code=")) {
+            handleDeepLinkOrQr(trimmed)
+        }
+    }
+
+    fun clearPendingSharedM3u() {
+        _uiState.update { it.copy(pendingSharedM3uUrl = null) }
+    }
+
+    suspend fun buildBackupJson(includePins: Boolean = false): String {
+        val prefs = store.prefsFlow.first()
+        return store.exportSettingsJson(prefs, includePins = includePins)
+    }
+
+    fun restoreBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            store.importSettingsJson(rawJson)
+                .onSuccess { count ->
+                    flashStatus("تم استيراد الإعدادات ($count جهاز)", "Settings restored ($count devices)")
+                }
+                .onFailure {
+                    flashError("ملف النسخة الاحتياطية غير صالح", "Invalid backup JSON file")
+                }
+        }
+    }
+
     fun connectSaved(dev: SavedDevice) {
         if (dev.code.length == 4) {
             connectFromUi(dev.host, dev.port, dev.code, dev.name)
@@ -572,12 +618,25 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     is ApiResult.Error -> {
                         consecutivePollErrors++
+                        val backoffMs = when (consecutivePollErrors) {
+                            1 -> 1000L
+                            2 -> 2000L
+                            3 -> 4000L
+                            else -> 10000L
+                        }
                         if (consecutivePollErrors >= 5) {
                             IpvioNotificationHelper.cancelQuickRemoteNotification(getApplication())
-                            _uiState.update { it.copy(isConnected = false) }
+                            _uiState.update { it.copy(isConnected = false, isReconnecting = false) }
                             break
+                        } else {
+                            _uiState.update { it.copy(isReconnecting = true) }
+                            delay(backoffMs)
+                            continue
                         }
                     }
+                }
+                if (_uiState.value.isReconnecting) {
+                    _uiState.update { it.copy(isReconnecting = false) }
                 }
                 delay(1700)
             }
@@ -646,7 +705,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * Verified IPVIO TV skip command (`/api/ctl?c=skip&v=-30|-10|10|30` — NO '+' prefix!).
-     * Works for both -30s/-10s/+10s/+30s buttons AND interactive VOD progress bar scrubbing.
+     * Coalesces rapid consecutive taps within ~250ms while updating the scrubber instantaneously.
      */
     fun skipSeconds(deltaSec: Int) {
         if (deltaSec == 0) return
@@ -660,8 +719,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             val nextPos = (st.playback.posSec + deltaSec).coerceIn(0L, st.playback.durSec)
             _uiState.update { it.copy(playback = it.playback.copy(posSec = nextPos)) }
         }
-        // Note: deltaSec.toString() produces "-30", "-10", "10", "30" without a leading '+'
-        control("skip", deltaSec.toString())
+        pendingSkipDelta += deltaSec
+        skipCoalesceJob?.cancel()
+        skipCoalesceJob = viewModelScope.launch {
+            delay(250L)
+            val totalDelta = pendingSkipDelta
+            pendingSkipDelta = 0
+            if (totalDelta != 0) {
+                // Note: totalDelta.toString() produces "-30", "-10", "10", "30" without a leading '+'
+                control("skip", totalDelta.toString())
+            }
+        }
     }
 
     fun control(cmd: String, value: String = "") {
@@ -688,30 +756,49 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setSleepTimer(minutes: Int) {
+        if (minutes <= 0) {
+            setSleepTimerSeconds(0)
+        } else {
+            setSleepTimerSeconds(minutes * 60)
+        }
+    }
+
+    fun setSleepTimerSeconds(seconds: Int) {
         sleepJob?.cancel()
         val app = getApplication<Application>()
-        if (minutes <= 0) {
+        if (seconds <= 0) {
+            com.ipvio.remote.pro.notifications.SleepTimerReceiver.cancel(app)
+            viewModelScope.launch { store.setSleepTargetEpochMs(0L) }
             _uiState.update { it.copy(sleepMinutesLeft = 0, sleepTotalMinutes = 0) }
             IpvioNotificationHelper.cancelSleepTimerNotification(app)
             flashStatus("تم إلغاء مؤقت النوم", "Sleep timer cancelled")
             return
         }
-        _uiState.update { it.copy(sleepMinutesLeft = minutes, sleepTotalMinutes = minutes) }
-        flashStatus("مؤقت النوم بعد $minutes دقيقة", "Sleep timer set for $minutes min")
+        val targetMs = System.currentTimeMillis() + seconds * 1000L
+        com.ipvio.remote.pro.notifications.SleepTimerReceiver.schedule(app, targetMs)
+        viewModelScope.launch { store.setSleepTargetEpochMs(targetMs) }
+        val totalMin = ((seconds + 59) / 60).coerceAtLeast(1)
+        _uiState.update { it.copy(sleepMinutesLeft = totalMin, sleepTotalMinutes = totalMin) }
+        flashStatus("مؤقت النوم بعد $totalMin دقيقة", "Sleep timer set for $totalMin min")
         sleepJob = viewModelScope.launch {
-            for (m in minutes downTo 1) {
-                _uiState.update { it.copy(sleepMinutesLeft = m) }
+            while (isActive) {
+                val remMs = targetMs - System.currentTimeMillis()
+                if (remMs <= 0L) break
+                val remMin = ((remMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                _uiState.update { it.copy(sleepMinutesLeft = remMin) }
                 if (_uiState.value.smartAlertsNotif) {
                     IpvioNotificationHelper.updateSleepTimerNotification(
                         context = app,
                         device = _uiState.value.currentDevice,
-                        minutesLeft = m,
-                        totalMinutes = minutes,
+                        minutesLeft = remMin,
+                        totalMinutes = totalMin,
                         isAr = _uiState.value.isAr
                     )
                 }
-                delay(60_000L)
+                delay(minOf(remMs, 30_000L))
             }
+            com.ipvio.remote.pro.notifications.SleepTimerReceiver.cancel(app)
+            store.setSleepTargetEpochMs(0L)
             _uiState.update { it.copy(sleepMinutesLeft = 0, sleepTotalMinutes = 0) }
             api.control("stop")
             if (_uiState.value.smartAlertsNotif) {

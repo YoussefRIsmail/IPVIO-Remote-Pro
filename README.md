@@ -1,24 +1,36 @@
 # IPVIO Remote Pro (`com.ipvio.remote.pro`)
 
+> ### ⚠️ Usage & Copyright Notice | تنويه حقوق الملكية والاستخدام
+> - **AR:** هذا المشروع والكود المصدري جميع حقوقه محفوظة بالكامل للمطور **En. Youssef Reda**. يُمنع التعديل أو إعادة النشر أو استخدام الكود المصدري أو التطبيق بأي شكل بدون إذن كتابي مسبق. للاستخدام أو التعاون يُرجى التواصل مباشرة عبر واتساب `01019584594` أو البريد `yousefzaky25@outlook.com`.
+> - **EN:** *All Rights Reserved — Copyright (c) 2026 **En. Youssef Reda**. Modifying, redistributing, re-uploading, or using this source code or application without prior written permission is strictly prohibited. Contact WhatsApp `+201019584594` or `yousefzaky25@outlook.com` for permission.*
+
 تطبيق ريموت كنترول أصلي وسريع لتلفزيون **IPVIO Stream TV** مبني بالكامل بـ **Kotlin + Jetpack Compose + Material 3** للعمل محلياً عبر الـ Wi-Fi بدون أي خدمات سحابية.
 
-## أبرز المميزات (Pro Features)
+> **إخلاء مسؤولية (Local Companion Only):** التطبيق يعمل كـ ريموت تحكم محلي عبر شبكة الـ Wi-Fi فقط، ولا يستضيف أو يوفّر أو يبيع أي محتوى إعلامي أو قنوات أو قوائم تشغيل.
 
-- **اتصال ذكي مرتبط بشريحة الـ Wi-Fi (`TRANSPORT_WIFI`)**:
-  - يتجنب توجيه الطلبات المحلية عبر بيانات الشريحة (`4G/5G`) في الهواتف ثنائية الشريحة.
-  - اكتشاف تلقائي هجين عبر `mDNS/NSD` وفحص متدرج لطيف على الراوتر عبر المنافذ `8765–8775`.
-  - **ماسح QR مدمج بالكاميرا (`CameraX + ZXing`)** للاقتران الفوري بمجرد توجيه الهاتف لشاشة التلفزيون + دعم الروابط العميقة `http://<ip>:8765/r?code=XXXX`.
+## أبرز المميزات (v1.2.0 Pro & Play-Store Ready)
+
+- **اتصال ذكي مرتبط بشريحة الـ Wi-Fi (`WifiNetworkMonitor`)**:
+  - مراقبة `ConnectivityManager.registerNetworkCallback` وإعادة استخدام اتصالات HTTP عبر `ConnectionPool`.
+  - اكتشاف تلقائي هجين عبر `mDNS/NSD` (بشكل تسلسلي يمنع `FAILURE_ALREADY_ACTIVE`) وفحص متدرج لطيف على الراوتر عبر المنافذ `8765–8775`.
+  - **ماسح QR مدمج بالكاميرا (`CameraX 1.4.0 + ZXing`)** مع بطاقة توضيحية قبل طلب الصلاحية + دعم الروابط العميقة و`ACTION_SEND` Share Target.
 - **ريموت احترافي متكامل**:
-  - ضبط اتجاه `LTR` صريح للـ **D-Pad** وأعمدة **`VOL / CH`** وشريط التقديم/التأخير (`-30s / -10s / Play / +10s / +30s`) لمنع انعكاس اليمين واليسار في الواجهة العربية `RTL`.
-  - **وضع لوحة اللمس (`Swipe Touchpad`)** بجانب الـ D-Pad الدائري.
-  - **التحكم بصوت التلفزيون عبر أزرار الصوت الجانبية للهاتف** + **مؤقت إيقاف البث (`Sleep Timer`)**.
-  - **الأزرار الملونة الذكية الـ 4** مع عرض الوظيفة الحالية وتخصيص الضغطة القصيرة والمطوّلة بين 16 وظيفة.
-- **إدارة كاملة للقوائم والاشتراكات**:
-  - إرسال وتعديل **`M3U URL`**، **`Xtream Codes`** (`Server / User / Pass`)، و**`Stalker Portal`** (`Portal / MAC`).
-  - ميزة **★ القائمة الأساسية (`Primary Playlist`)** للرجوع السريع لاشتراكك الرئيسي بضغطة واحدة.
-- **تصفح شامل ودليل البرامج والرياضة**:
-  - عرض شبكي بالبوسترات (`Grid`) أو قائمة (`List`)، متابعة المشاهدة، المفضلة، تفاصيل الأفلام والمسلسلات مع اختيار المواسم والحلقات، بحث دليل البرامج **`EPG`**، ومركز المباريات **`Sports Hub`** والفرق المفضلة.
-- **5 ثيمات سينمائية داكنة (`Dark Cinema & OLED`)**:
-  - `IPVIO Navy` • `OLED Cinema` • `Midnight Amber` • `Ocean Slate` • `Graphite Emerald` + دعم فوري للعربية والإنجليزية وتغيير لغة شاشة التلفزيون وإدارة التصنيفات والرقابة العائلية `+18`.
-- **توقيع دائم ثابت (`Fixed Keystore`)**:
-  - معرّف الحزمة `com.ipvio.remote.pro` يتثبت بجانب النسخة القديمة بدون مسحها، وكل التحديثات القادمة من GitHub Releases تتثبت فوقه مباشرة بدون تعارض توقيع.
+  - ضبط اتجاه `LTR` صريح للـ **D-Pad** وأعمدة **`VOL / CH`** وشريط التقديم/التأخير (`-30s / -10s / Play / +10s / +30s`) مع تجميع الضغطات السريعة (Skip Coalescing).
+  - أزرار **`HOME | MENU | INFO`** + **وضع لوحة اللمس (`Swipe Touchpad`)** + التحكم بالصوت من أزرار الهاتف.
+  - **مؤقت النوم (`Sleep Timer`)** عبر `AlarmManager.setAndAllowWhileIdle` (بدون صلاحيات محظورة) مع خيار **"عند نهاية الفيلم / الحلقة الحالية"**.
+  - **بلاطة الإعدادات السريعة (`Quick Settings Tile`)** و**ويدجت الشاشة الرئيسية** (`MUTE | PLAY | CH- | CH+`).
+- **الأمان والتوافق مع Google Play**:
+  - توقيع آمن عبر **GitHub Secrets** (لا كلمات مرور ثابتة في الكود)، وتفعيل **R8 Minification & Resource Shrinking** وإرفاق `app-release.aab` و`mapping.txt`.
+  - تعطيل تقسيم اللغة (`enableSplit = false`) لضمان عمل التبديل الفوري بين العربية والإنجليزية.
+  - استبعاد رموز الاقتران من النسخ الاحتياطي السحابي (`backup_rules.xml` & `data_extraction_rules.xml`) وإخفاء `PIN ••••` في بطاقة الأجهزة المحفوظة.
+  - راجع قائمة التحقق الكاملة للنشر في [docs/PLAY_STORE_CHECKLIST.md](docs/PLAY_STORE_CHECKLIST.md).
+- **بحث صوتي ثنائي اللغة + مدير التصنيفات + النسخ الاحتياطي `JSON (SAF)`**:
+  - بحث صوتي بالـ `ar-EG` / `en-US`، مدير تصنيفات كامل (`live` / `movie` / `series`)، تصدير واستيراد الإعدادات بصيغة `JSON` بدون صلاحيات تخزين.
+
+---
+
+### Developer & Voluntary Support | المطور والدعم التطوعي
+- **Developer:** En. Youssef Reda
+- **Phone / WhatsApp:** `+201019584594`
+- **Email:** `yousefzaky25@outlook.com`
+- **Donate For Support Me 🙏 (100% Voluntary Tip Only):** Vodafone Cash `01019584594` *(لا يفتح أي مزايا مدفوعة — كل مزايا التطبيق مجانية بالكامل).*

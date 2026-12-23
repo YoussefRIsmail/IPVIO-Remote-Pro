@@ -27,8 +27,14 @@ class RemoteActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val act = intent?.action ?: return
         if (act == ACTION_CANCEL_SLEEP) {
+            SleepTimerReceiver.cancel(context)
             IpvioNotificationHelper.cancelSleepTimerNotification(context)
             RemoteNotificationBus.emit(ACTION_CANCEL_SLEEP)
+            return
+        }
+        if (act == ACTION_STOP_NOTIF) {
+            IpvioNotificationHelper.cancelQuickRemoteNotification(context)
+            RemoteNotificationBus.emit(ACTION_STOP_NOTIF)
             return
         }
 
@@ -64,6 +70,7 @@ class RemoteActionReceiver : BroadcastReceiver() {
                         }
                         ACTION_MUTE -> api.sendKey(RemoteKey.MUTE)
                         ACTION_CH_UP -> api.sendKey(RemoteKey.CH_UP)
+                        ACTION_CH_DOWN -> api.sendKey(RemoteKey.CH_DOWN)
                         ACTION_VOL -> api.control("vol", value.ifBlank { "1" })
                         ACTION_STOP -> api.control("stop", "")
                         ACTION_WATCH_SPORT -> {
@@ -83,10 +90,12 @@ class RemoteActionReceiver : BroadcastReceiver() {
         const val ACTION_PLAY_PAUSE = "com.ipvio.remote.pro.ACTION_PLAY_PAUSE"
         const val ACTION_MUTE = "com.ipvio.remote.pro.ACTION_MUTE"
         const val ACTION_CH_UP = "com.ipvio.remote.pro.ACTION_CH_UP"
+        const val ACTION_CH_DOWN = "com.ipvio.remote.pro.ACTION_CH_DOWN"
         const val ACTION_VOL = "com.ipvio.remote.pro.ACTION_VOL"
         const val ACTION_STOP = "com.ipvio.remote.pro.ACTION_STOP"
         const val ACTION_WATCH_SPORT = "com.ipvio.remote.pro.ACTION_WATCH_SPORT"
         const val ACTION_CANCEL_SLEEP = "com.ipvio.remote.pro.ACTION_CANCEL_SLEEP"
+        const val ACTION_STOP_NOTIF = "com.ipvio.remote.pro.ACTION_STOP_NOTIF"
         const val ACTION_REFRESH_STATE = "com.ipvio.remote.pro.ACTION_REFRESH_STATE"
 
         const val EXTRA_HOST = "extra_host"

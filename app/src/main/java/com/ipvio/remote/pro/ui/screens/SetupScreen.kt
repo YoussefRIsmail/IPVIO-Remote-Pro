@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ipvio.remote.pro.BuildConfig
 import com.ipvio.remote.pro.data.AppLanguage
 import com.ipvio.remote.pro.data.ManagedCategory
 import com.ipvio.remote.pro.data.PlaylistItem
@@ -43,6 +44,7 @@ import com.ipvio.remote.pro.ui.components.ltrIsolate
 import com.ipvio.remote.pro.ui.theme.AppThemeId
 import com.ipvio.remote.pro.ui.theme.IpvioColors
 import com.ipvio.remote.pro.vm.UiState
+import kotlinx.coroutines.launch
 
 @Composable
 fun SetupScreen(
@@ -73,10 +75,14 @@ fun SetupScreen(
     onToggleCatFav: (ManagedCategory) -> Unit,
     onMoveCat: (ManagedCategory, String) -> Unit,
     onSetAdultHidden: (hide: Boolean, pin: String) -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onClearPendingSharedM3u: () -> Unit = {},
+    onBuildBackupJson: (suspend (includePins: Boolean) -> String)? = null,
+    onRestoreBackupJson: ((String) -> Unit)? = null
 ) {
     val isAr = state.isAr
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var renamingPl by remember { mutableStateOf<PlaylistItem?>(null) }
     var editingXtreamPl by remember { mutableStateOf<PlaylistItem?>(null) }
     var deletingPl by remember { mutableStateOf<PlaylistItem?>(null) }
@@ -89,6 +95,39 @@ fun SetupScreen(
         if (granted) onSendTestNotif()
     }
 
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null && onBuildBackupJson != null) {
+            scope.launch {
+                runCatching {
+                    val json = onBuildBackupJson(false)
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                    android.widget.Toast.makeText(
+                        context,
+                        if (isAr) "تم تصدير النسخة الاحتياطية بنجاح" else "Backup exported successfully",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && onRestoreBackupJson != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                if (!text.isNullOrBlank()) {
+                    onRestoreBackupJson(text)
+                }
+            }
+        }
+    }
+
     // Add playlist inputs
     var addType by remember { mutableIntStateOf(0) } // 0 = M3U, 1 = Xtream, 2 = Stalker
     var plName by remember { mutableStateOf("") }
@@ -98,6 +137,15 @@ fun SetupScreen(
     var xtPass by remember { mutableStateOf("") }
     var stPortal by remember { mutableStateOf("") }
     var stMac by remember { mutableStateOf("") }
+
+    LaunchedEffect(state.pendingSharedM3uUrl) {
+        val shared = state.pendingSharedM3uUrl
+        if (!shared.isNullOrBlank()) {
+            addType = 0
+            m3uUrl = shared
+            onClearPendingSharedM3u()
+        }
+    }
 
     if (showFullCategoriesModal) {
         FullCategoriesManagerDialog(
@@ -838,7 +886,193 @@ fun SetupScreen(
                 }
             }
 
-            // 8. Disconnect
+            // 8. Settings Backup & Restore (SAF JSON — zero storage permissions)
+            if (onBuildBackupJson != null && onRestoreBackupJson != null) {
+                item {
+                    SectionCard {
+                        Text(
+                            text = if (isAr) "النسخ الاحتياطي والاستعادة (JSON)" else "Settings Backup & Restore (JSON)",
+                            color = IpvioColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (isAr)
+                                "تصدير أو استيراد إعدادات التطبيق والأجهزة المحفوظة (بدون رموز PIN افتراضياً)"
+                            else
+                                "Export or import app preferences & saved TVs (PINs excluded by default)",
+                            color = IpvioColors.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { exportBackupLauncher.launch("ipvio-remote-pro-backup.json") },
+                                modifier = Modifier.weight(1f),
+                                border = BorderStroke(1.dp, IpvioColors.Accent)
+                            ) {
+                                Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp), tint = IpvioColors.Accent)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isAr) "تصدير" else "Export", color = IpvioColors.Accent)
+                            }
+                            OutlinedButton(
+                                onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
+                                modifier = Modifier.weight(1f),
+                                border = BorderStroke(1.dp, IpvioColors.Hairline)
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = IpvioColors.TextPrimary)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isAr) "استيراد" else "Import", color = IpvioColors.TextPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 9. About, Local Companion Disclaimer, Developer & Voluntary Support
+            item {
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                val devPhone = "01019584594"
+                val devEmail = "yousefzaky25@outlook.com"
+                SectionCard {
+                    Text(
+                        text = if (isAr) "عن التطبيق والمطور" else "About & Developer",
+                        color = IpvioColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = ltrIsolate("IPVIO Remote Pro v${BuildConfig.VERSION_NAME} (com.ipvio.remote.pro)"),
+                        color = IpvioColors.Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (isAr)
+                            "إخلاء مسؤولية: هذا التطبيق ريموت تحكم محلي عبر الـ Wi-Fi فقط، ولا يستضيف أو يوفّر أو يبيع أي قنوات أو أفلام أو قوائم تشغيل."
+                        else
+                            "Disclaimer: IPVIO Remote Pro is a local Wi-Fi remote control companion app only. It does not host, provide, or sell any media content, channels, or playlists.",
+                        color = IpvioColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = IpvioColors.Hairline)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (isAr) "المطور: En. Youssef Reda" else "Developer: En. Youssef Reda",
+                        color = IpvioColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = ltrIsolate("© 2026 En. Youssef Reda — All Rights Reserved"),
+                        color = IpvioColors.TextMuted,
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://wa.me/201019584594")
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, IpvioColors.Hairline)
+                        ) {
+                            Text(if (isAr) "واتساب" else "WhatsApp", fontSize = 12.sp, color = IpvioColors.TextPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_DIAL,
+                                            android.net.Uri.parse("tel:+201019584594")
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, IpvioColors.Hairline)
+                        ) {
+                            Text(if (isAr) "اتصال" else "Call", fontSize = 12.sp, color = IpvioColors.TextPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_SENDTO,
+                                            android.net.Uri.parse("mailto:$devEmail")
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, IpvioColors.Hairline)
+                        ) {
+                            Text(if (isAr) "بريد" else "Email", fontSize = 12.sp, color = IpvioColors.TextPrimary)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = IpvioColors.SurfaceRaised,
+                        border = BorderStroke(1.dp, IpvioColors.Hairline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Donate For Support Me 🙏",
+                                    color = IpvioColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isAr)
+                                        "دعم تطوعي 100% فقط (لا يفتح مزايا مدفوعة) • فودافون كاش: ${ltrIsolate(devPhone)}"
+                                    else
+                                        "100% voluntary tip only (unlocks no paid features) • Vodafone Cash: ${ltrIsolate(devPhone)}",
+                                    color = IpvioColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(devPhone))
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (isAr) "تم نسخ رقم فودافون كاش" else "Vodafone Cash number copied",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            ) {
+                                Text(if (isAr) "نسخ" else "Copy", color = IpvioColors.Accent, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 10. Disconnect
             item {
                 OutlinedButton(
                     onClick = onDisconnect,

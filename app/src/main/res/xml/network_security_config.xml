@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
+    <!--
+        IPVIO Remote Pro communicates with user-owned IPVIO TV devices on the local Wi-Fi LAN
+        (RFC-1918 private addresses such as 192.168.x.x:8765), where the TV's embedded HTTP server
+        does not serve TLS certificates. Cleartext HTTP is therefore required for LAN control.
+        System TLS trust anchors remain strictly enforced for all HTTPS endpoints (no custom
+        permissive TrustManager or HostnameVerifier is used anywhere in the app).
+    -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

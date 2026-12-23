@@ -23,6 +23,7 @@ data class StoredPrefs(
     val touchpadMode: Boolean = false,
     val quickRemoteNotif: Boolean = true,
     val smartAlertsNotif: Boolean = true,
+    val sleepTargetEpochMs: Long = 0L,
     val themeId: AppThemeId = AppThemeId.IPVIO_NAVY,
     val appLanguage: AppLanguage = AppLanguage.AR,
     val searchViewMode: SearchViewMode = SearchViewMode.GRID
@@ -40,6 +41,7 @@ class DeviceStore(private val context: Context) {
         val TOUCHPAD_MODE = booleanPreferencesKey("touchpad_mode")
         val QUICK_REMOTE_NOTIF = booleanPreferencesKey("quick_remote_notif")
         val SMART_ALERTS_NOTIF = booleanPreferencesKey("smart_alerts_notif")
+        val SLEEP_TARGET_MS = androidx.datastore.preferences.core.longPreferencesKey("sleep_target_epoch_ms")
         val THEME_ID = stringPreferencesKey("theme_id")
         val APP_LANG = stringPreferencesKey("app_lang")
         val SEARCH_VIEW = stringPreferencesKey("search_view_mode")
@@ -58,6 +60,7 @@ class DeviceStore(private val context: Context) {
             touchpadMode = p[Keys.TOUCHPAD_MODE] ?: false,
             quickRemoteNotif = p[Keys.QUICK_REMOTE_NOTIF] ?: true,
             smartAlertsNotif = p[Keys.SMART_ALERTS_NOTIF] ?: true,
+            sleepTargetEpochMs = p[Keys.SLEEP_TARGET_MS] ?: 0L,
             themeId = AppThemeId.fromId(p[Keys.THEME_ID]),
             appLanguage = AppLanguage.fromCode(p[Keys.APP_LANG]),
             searchViewMode = viewMode
@@ -113,9 +116,75 @@ class DeviceStore(private val context: Context) {
     suspend fun setTouchpadMode(v: Boolean) = context.dataStore.edit { it[Keys.TOUCHPAD_MODE] = v }
     suspend fun setQuickRemoteNotif(v: Boolean) = context.dataStore.edit { it[Keys.QUICK_REMOTE_NOTIF] = v }
     suspend fun setSmartAlertsNotif(v: Boolean) = context.dataStore.edit { it[Keys.SMART_ALERTS_NOTIF] = v }
+    suspend fun setSleepTargetEpochMs(v: Long) = context.dataStore.edit { it[Keys.SLEEP_TARGET_MS] = v }
     suspend fun setTheme(theme: AppThemeId) = context.dataStore.edit { it[Keys.THEME_ID] = theme.id }
     suspend fun setAppLanguage(lang: AppLanguage) = context.dataStore.edit { it[Keys.APP_LANG] = lang.code }
     suspend fun setSearchViewMode(mode: SearchViewMode) = context.dataStore.edit { it[Keys.SEARCH_VIEW] = mode.name }
+
+    /** Exports app settings as versioned JSON (schemaVersion = 1), excluding PINs by default. */
+    fun exportSettingsJson(prefs: StoredPrefs, includePins: Boolean = false): String {
+        val devs = JSONArray()
+        for (d in prefs.savedDevices) {
+            devs.put(
+                JSONObject()
+                    .put("host", d.host)
+                    .put("port", d.port)
+                    .put("code", if (includePins) d.code else "")
+                    .put("name", d.name)
+                    .put("primaryIndex", d.primaryPlaylistIndex)
+                    .put("primaryHost", d.primaryPlaylistHost)
+                    .put("lastMs", d.lastConnectedMs)
+            )
+        }
+        return JSONObject()
+            .put("schemaVersion", 1)
+            .put("app", "com.ipvio.remote.pro")
+            .put("lastDeviceId", prefs.lastDeviceId)
+            .put("autoConnect", prefs.autoConnect)
+            .put("hapticsEnabled", prefs.hapticsEnabled)
+            .put("keepScreenOn", prefs.keepScreenOn)
+            .put("hardwareVolumeControl", prefs.hardwareVolumeControl)
+            .put("touchpadMode", prefs.touchpadMode)
+            .put("quickRemoteNotif", prefs.quickRemoteNotif)
+            .put("smartAlertsNotif", prefs.smartAlertsNotif)
+            .put("themeId", prefs.themeId.id)
+            .put("appLanguage", prefs.appLanguage.code)
+            .put("searchViewMode", prefs.searchViewMode.name)
+            .put("savedDevices", devs)
+            .toString(2)
+    }
+
+    /** Imports versioned settings JSON exported by [exportSettingsJson]. */
+    suspend fun importSettingsJson(raw: String): Result<Int> = runCatching {
+        val o = JSONObject(raw)
+        val version = o.optInt("schemaVersion", 0)
+        require(version == 1) { "Unsupported backup schemaVersion=$version" }
+        val importedDevices = parseDevices(o.optJSONArray("savedDevices")?.toString())
+        context.dataStore.edit { p ->
+            if (o.has("autoConnect")) p[Keys.AUTO_CONNECT] = o.optBoolean("autoConnect", true)
+            if (o.has("hapticsEnabled")) p[Keys.HAPTICS] = o.optBoolean("hapticsEnabled", true)
+            if (o.has("keepScreenOn")) p[Keys.KEEP_SCREEN_ON] = o.optBoolean("keepScreenOn", true)
+            if (o.has("hardwareVolumeControl")) p[Keys.HW_VOLUME] = o.optBoolean("hardwareVolumeControl", false)
+            if (o.has("touchpadMode")) p[Keys.TOUCHPAD_MODE] = o.optBoolean("touchpadMode", false)
+            if (o.has("quickRemoteNotif")) p[Keys.QUICK_REMOTE_NOTIF] = o.optBoolean("quickRemoteNotif", true)
+            if (o.has("smartAlertsNotif")) p[Keys.SMART_ALERTS_NOTIF] = o.optBoolean("smartAlertsNotif", true)
+            if (o.has("themeId")) p[Keys.THEME_ID] = AppThemeId.fromId(o.optString("themeId")).id
+            if (o.has("appLanguage")) p[Keys.APP_LANG] = AppLanguage.fromCode(o.optString("appLanguage")).code
+            if (o.has("searchViewMode")) {
+                p[Keys.SEARCH_VIEW] = if (o.optString("searchViewMode") == "LIST") "LIST" else "GRID"
+            }
+            if (importedDevices.isNotEmpty()) {
+                val existing = parseDevices(p[Keys.SAVED_DEVICES]).associateBy { it.id }
+                val merged = importedDevices.map { inc ->
+                    if (inc.code.isBlank()) inc.copy(code = existing[inc.id]?.code.orEmpty()) else inc
+                }
+                p[Keys.SAVED_DEVICES] = encodeDevices(merged.take(12))
+                val last = o.optString("lastDeviceId")
+                if (last.isNotBlank()) p[Keys.LAST_DEVICE_ID] = last
+            }
+        }
+        importedDevices.size
+    }
 
     private fun parseDevices(raw: String?): List<SavedDevice> {
         if (raw.isNullOrBlank()) return emptyList()

@@ -1,8 +1,29 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+fun signingProp(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        ?: localProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+
+val keystorePath = signingProp("IPVIO_KEYSTORE_PATH", "ipvio.keystore.path")
+val keystorePassword = signingProp("IPVIO_STORE_PASSWORD", "ipvio.store.password")
+val keyAliasProp = signingProp("IPVIO_KEY_ALIAS", "ipvio.key.alias")
+val keyPasswordProp = signingProp("IPVIO_KEY_PASSWORD", "ipvio.key.password")
+val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
+    file(keystorePath).isFile &&
+    !keystorePassword.isNullOrBlank() &&
+    !keyAliasProp.isNullOrBlank() &&
+    !keyPasswordProp.isNullOrBlank()
 
 android {
     namespace = "com.ipvio.remote.pro"
@@ -12,30 +33,45 @@ android {
         applicationId = "com.ipvio.remote.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    // Critical for Google Play AAB: keep both AR and EN resources inside the installed APK
+    // so the in-app Arabic/English language switcher always works on single-language devices.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     signingConfigs {
-        create("proFixed") {
-            storeFile = file("ipvio-remote-pro.jks")
-            storePassword = "ipvioPro2026"
-            keyAlias = "ipvio_remote_pro"
-            keyPassword = "ipvioPro2026"
+        if (hasReleaseSigning) {
+            create("proUpload") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasProp
+                keyPassword = keyPasswordProp
+            }
         }
     }
 
     buildTypes {
         getByName("debug") {
-            signingConfig = signingConfigs.getByName("proFixed")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("proUpload")
+            }
         }
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("proFixed")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("proUpload")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -77,13 +113,14 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // Wi-Fi bound HTTP & Coroutines & Poster loading
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
 
-    // CameraX + pure-JVM ZXing core (~500 KB, offline, zero Play Services dependency) for instant TV QR pairing
+    // CameraX 1.4.0 (16 KB page-size aligned) + pure-JVM ZXing core (zero .so files)
     val cameraVersion = "1.4.0"
     implementation("androidx.camera:camera-core:$cameraVersion")
     implementation("androidx.camera:camera-camera2:$cameraVersion")

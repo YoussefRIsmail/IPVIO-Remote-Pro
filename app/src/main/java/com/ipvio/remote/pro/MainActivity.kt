@@ -57,21 +57,20 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
-        intent?.dataString?.let { url ->
-            viewModel.handleDeepLinkOrQr(url)
-        }
+        handleIncomingIntent(intent)
 
         setContent {
             val state by viewModel.uiState.collectAsState()
             val context = LocalContext.current
 
-            // Prompt Android 13+ notification permission once so Quick Remote & Match Alerts work immediately
+            // Prompt Android 13+ notification permission cleanly after connecting (not blindly on cold start)
             val notifPermLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { _ -> }
 
-            LaunchedEffect(state.quickRemoteNotif, state.smartAlertsNotif) {
-                if ((state.quickRemoteNotif || state.smartAlertsNotif) &&
+            LaunchedEffect(state.isConnected, state.quickRemoteNotif, state.smartAlertsNotif) {
+                if (state.isConnected &&
+                    (state.quickRemoteNotif || state.smartAlertsNotif) &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
                     PackageManager.PERMISSION_GRANTED
@@ -100,6 +99,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_REMOTE_TAB, false)) {
+            viewModel.selectTab(AppTab.REMOTE)
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { shared ->
+                viewModel.handleSharedText(shared)
+            }
+            return
+        }
         intent.dataString?.let { url ->
             viewModel.handleDeepLinkOrQr(url)
         }
@@ -111,6 +124,10 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_VOLUME_DOWN -> if (viewModel.onHardwareVolumeKey(false)) return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    companion object {
+        const val EXTRA_OPEN_REMOTE_TAB = "extra_open_remote_tab"
     }
 }
 
@@ -185,8 +202,12 @@ fun IpvioRemoteProApp(vm: RemoteViewModel) {
                     }
                 }
 
-                // Non-intrusive toast/error banner
-                val bannerText = state.errorMessage ?: state.statusMessage
+                // Non-intrusive toast/error/reconnecting banner
+                val bannerText = state.errorMessage
+                    ?: state.statusMessage
+                    ?: if (state.isReconnecting) {
+                        if (isAr) "جاري إعادة الاتصال بالتلفزيون…" else "Reconnecting to TV…"
+                    } else null
                 val isErr = state.errorMessage != null
                 AnimatedVisibility(visible = bannerText != null) {
                     if (bannerText != null) {
@@ -272,6 +293,7 @@ fun IpvioRemoteProApp(vm: RemoteViewModel) {
                     onControl = vm::control,
                     onToggleTouchpad = vm::toggleTouchpadMode,
                     onSetSleepTimer = vm::setSleepTimer,
+                    onSetSleepTimerSeconds = vm::setSleepTimerSeconds,
                     onAssignColourKey = vm::assignColourKey,
                     onGoConnect = { vm.selectTab(AppTab.CONNECT) }
                 )
@@ -328,7 +350,10 @@ fun IpvioRemoteProApp(vm: RemoteViewModel) {
                     onToggleCatFav = vm::toggleCategoryFav,
                     onMoveCat = vm::moveCategory,
                     onSetAdultHidden = vm::setAdultHidden,
-                    onDisconnect = vm::disconnect
+                    onDisconnect = vm::disconnect,
+                    onClearPendingSharedM3u = vm::clearPendingSharedM3u,
+                    onBuildBackupJson = vm::buildBackupJson,
+                    onRestoreBackupJson = vm::restoreBackupJson
                 )
             }
         }

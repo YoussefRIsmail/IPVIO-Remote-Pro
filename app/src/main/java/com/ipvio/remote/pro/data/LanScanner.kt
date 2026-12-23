@@ -11,10 +11,15 @@ import android.net.wifi.WifiManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.Inet4Address
@@ -67,19 +72,8 @@ object LanScanner {
         }.getOrNull()
     }
 
-    /** Explicitly resolves the active Wi-Fi Network on dual-SIM phones so LAN traffic never routes over 4G/5G. */
-    fun findWifiNetwork(context: Context?): Network? {
-        if (context == null) return null
-        return runCatching {
-            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return null
-            @Suppress("DEPRECATION")
-            cm.allNetworks.firstOrNull { net ->
-                val caps = cm.getNetworkCapabilities(net)
-                caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-            } ?: cm.activeNetwork
-        }.getOrNull()
-    }
+    /** Returns cached active Wi-Fi Network from WifiNetworkMonitor so LAN traffic never routes over 4G/5G. */
+    fun findWifiNetwork(context: Context?): Network? = WifiNetworkMonitor.currentOrFallback(context)
 
     fun detectLocalSubnets(context: Context?): List<String> {
         val result = LinkedHashSet<String>()
@@ -240,46 +234,64 @@ object LanScanner {
             }
         }
 
-        // Layer 1: Passive mDNS / NSD discovery in parallel
-        var nsdManager: NsdManager? = null
-        var discoveryListener: NsdManager.DiscoveryListener? = null
-        if (context != null) {
+        // Layer 1: Passive mDNS / NSD discovery in parallel with serialized resolution queue
+        val nsdManager: NsdManager? = if (context != null) {
             runCatching {
-                val mgr = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
-                if (mgr != null) {
-                    val listener = object : NsdManager.DiscoveryListener {
-                        override fun onDiscoveryStarted(regType: String?) {}
-                        override fun onServiceFound(service: NsdServiceInfo?) {
-                            if (service == null) return
-                            @Suppress("DEPRECATION")
-                            mgr.resolveService(service, object : NsdManager.ResolveListener {
-                                override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {}
-                                override fun onServiceResolved(resolved: NsdServiceInfo?) {
-                                    val hostAddr = resolved?.host?.hostAddress ?: return
-                                    val port = resolved.port
-                                    if (port in PORTS || resolved.serviceName.contains("ipvio", ignoreCase = true)) {
-                                        recordFound(
-                                            DiscoveredDevice(
-                                                host = hostAddr,
-                                                port = if (port > 0) port else 8765,
-                                                latencyMs = 5L,
-                                                viaMdns = true,
-                                                name = resolved.serviceName.ifBlank { "IPVIO Stream TV" }
-                                            )
-                                        )
+                context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            }.getOrNull()
+        } else null
+        var discoveryListener: NsdManager.DiscoveryListener? = null
+        val nsdQueue = Channel<NsdServiceInfo>(Channel.UNLIMITED)
+        val nsdResolverJob = if (nsdManager != null) {
+            launch(Dispatchers.IO) {
+                for (service in nsdQueue) {
+                    val resolved = withTimeoutOrNull(1500L) {
+                        suspendCancellableCoroutine<NsdServiceInfo?> { cont ->
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                nsdManager.resolveService(service, object : NsdManager.ResolveListener {
+                                    override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
+                                        if (cont.isActive) cont.resume(null)
                                     }
-                                }
-                            })
+                                    override fun onServiceResolved(info: NsdServiceInfo?) {
+                                        if (cont.isActive) cont.resume(info)
+                                    }
+                                })
+                            }.onFailure {
+                                if (cont.isActive) cont.resume(null)
+                            }
                         }
-                        override fun onServiceLost(service: NsdServiceInfo?) {}
-                        override fun onDiscoveryStopped(serviceType: String?) {}
-                        override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
-                        override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
                     }
-                    mgr.discoverServices("_http._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
-                    nsdManager = mgr
-                    discoveryListener = listener
+                    val hostAddr = resolved?.host?.hostAddress ?: continue
+                    val port = resolved.port
+                    if (port in PORTS || resolved.serviceName.contains("ipvio", ignoreCase = true)) {
+                        recordFound(
+                            DiscoveredDevice(
+                                host = hostAddr,
+                                port = if (port > 0) port else 8765,
+                                latencyMs = 5L,
+                                viaMdns = true,
+                                name = resolved.serviceName.ifBlank { "IPVIO Stream TV" }
+                            )
+                        )
+                    }
                 }
+            }
+        } else null
+        if (nsdManager != null) {
+            runCatching {
+                val listener = object : NsdManager.DiscoveryListener {
+                    override fun onDiscoveryStarted(regType: String?) {}
+                    override fun onServiceFound(service: NsdServiceInfo?) {
+                        if (service != null) nsdQueue.trySend(service)
+                    }
+                    override fun onServiceLost(service: NsdServiceInfo?) {}
+                    override fun onDiscoveryStopped(serviceType: String?) {}
+                    override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
+                    override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
+                }
+                nsdManager.discoverServices("_http._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+                discoveryListener = listener
             }
         }
 
@@ -378,6 +390,8 @@ object LanScanner {
             onStatus(ScanStatus(1f, subnets, total, total, openPorts, wifiBound, lastDiag))
             synchronized(found) { found.sortedBy { it.latencyMs } }
         } finally {
+            nsdQueue.close()
+            nsdResolverJob?.cancel()
             runCatching {
                 if (nsdManager != null && discoveryListener != null) {
                     nsdManager.stopServiceDiscovery(discoveryListener)

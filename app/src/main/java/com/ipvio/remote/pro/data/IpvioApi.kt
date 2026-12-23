@@ -3,6 +3,7 @@ package com.ipvio.remote.pro.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,14 +27,17 @@ class IpvioApi(private val appContext: Context? = null) {
     var code: String = ""
         private set
 
+    private val connectionPool = ConnectionPool(5, 30, TimeUnit.SECONDS)
+
     @Volatile
     private var boundClient: OkHttpClient = buildClient(null)
 
     @Volatile
-    private var lastSocketFactory: SocketFactory? = null
+    private var lastNetwork: android.net.Network? = null
 
     private fun buildClient(sf: SocketFactory?): OkHttpClient {
         val b = OkHttpClient.Builder()
+            .connectionPool(connectionPool)
             .connectTimeout(3500, TimeUnit.MILLISECONDS)
             .readTimeout(8000, TimeUnit.MILLISECONDS)
             .writeTimeout(5000, TimeUnit.MILLISECONDS)
@@ -42,10 +46,10 @@ class IpvioApi(private val appContext: Context? = null) {
     }
 
     private fun activeClient(): OkHttpClient {
-        val sf = LanScanner.findWifiNetwork(appContext)?.socketFactory
-        if (sf !== lastSocketFactory) {
-            lastSocketFactory = sf
-            boundClient = buildClient(sf)
+        val net = WifiNetworkMonitor.currentOrFallback(appContext)
+        if (net !== lastNetwork) {
+            lastNetwork = net
+            boundClient = buildClient(net?.socketFactory)
         }
         return boundClient
     }

@@ -321,6 +321,7 @@ fun ConnectScreen(
                         if (isCurrent) IpvioColors.Accent else IpvioColors.Hairline
                     )
                 ) {
+                    var revealPin by remember(saved.id) { mutableStateOf(false) }
                     Row(
                         modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -338,9 +339,18 @@ fun ConnectScreen(
                                 fontSize = 15.sp
                             )
                             Text(
-                                text = ltrIsolate("${saved.host}:${saved.port} • PIN ${saved.code}"),
+                                text = ltrIsolate(
+                                    "${saved.host}:${saved.port} • PIN ${if (revealPin) saved.code else "••••"}"
+                                ),
                                 color = IpvioColors.TextSecondary,
                                 fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = { revealPin = !revealPin }) {
+                            Icon(
+                                imageVector = if (revealPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (revealPin) "Hide PIN" else "Show PIN",
+                                tint = IpvioColors.TextMuted
                             )
                         }
                         if (isCurrent) {

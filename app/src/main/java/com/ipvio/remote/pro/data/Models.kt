@@ -1,5 +1,7 @@
 package com.ipvio.remote.pro.data
 
+import androidx.compose.runtime.Immutable
+
 sealed class ApiResult<out T> {
     data class Success<T>(val data: T, val latencyMs: Long = 0L) : ApiResult<T>()
     data object WrongCode : ApiResult<Nothing>()
@@ -81,6 +83,7 @@ data class ScanStatus(
     val lastDiag: String = ""
 )
 
+@Immutable
 data class PlaybackState(
     val active: Boolean = false,
     val title: String = "",
@@ -90,11 +93,13 @@ data class PlaybackState(
     val live: Boolean = false
 )
 
+@Immutable
 data class ColourKeySlot(
     val value: String = "none",
     val label: String = ""
 )
 
+@Immutable
 data class ColourKeysConfig(
     val red: Pair<ColourKeySlot, ColourKeySlot> = ColourKeySlot() to ColourKeySlot(),
     val green: Pair<ColourKeySlot, ColourKeySlot> = ColourKeySlot() to ColourKeySlot(),
@@ -149,6 +154,7 @@ object ColourKeyPresets {
     }
 }
 
+@Immutable
 data class PlaylistItem(
     val index: Int,
     val name: String,
@@ -159,6 +165,7 @@ data class PlaylistItem(
     val user: String = ""
 )
 
+@Immutable
 data class MediaItem(
     val id: String,
     val title: String,
@@ -172,6 +179,7 @@ data class MediaItem(
     val kind: String = "m" // "l" = live, "m" = movie, "s" = series
 )
 
+@Immutable
 data class ResumeItem(
     val id: String,
     val title: String,
@@ -182,11 +190,13 @@ data class ResumeItem(
     val poster: String = ""
 )
 
+@Immutable
 data class CategoryItem(
     val group: String,
     val count: Int = 0
 )
 
+@Immutable
 data class ManagedCategory(
     val group: String,
     val count: Int = 0,
@@ -198,12 +208,14 @@ data class ManagedCategory(
     val displayName: String get() = label.ifBlank { group }
 }
 
+@Immutable
 data class EpisodeItem(
     val season: Int,
     val episode: Int,
     val title: String
 )
 
+@Immutable
 data class MediaInfo(
     val id: String,
     val title: String,
@@ -220,6 +232,7 @@ data class MediaInfo(
     val episode: Int = 0
 )
 
+@Immutable
 data class SearchResponse(
     val movies: List<MediaItem> = emptyList(),
     val series: List<MediaItem> = emptyList(),
@@ -229,6 +242,7 @@ data class SearchResponse(
     val totalCount: Int get() = movies.size + series.size + live.size
 }
 
+@Immutable
 data class ProgHit(
     val id: String,
     val channel: String,
@@ -237,6 +251,7 @@ data class ProgHit(
     val endSec: Long = 0L
 )
 
+@Immutable
 data class SportGame(
     val key: String,
     val league: String = "",

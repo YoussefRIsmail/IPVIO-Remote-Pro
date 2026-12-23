@@ -1,4 +1,4 @@
-name: Build & Release IPVIO Remote Pro APK
+name: Build & Release IPVIO Remote Pro (APK + AAB)
 
 on:
   push:
@@ -26,20 +26,42 @@ jobs:
         with:
           gradle-version: '8.8'
 
-      - name: Build Signed Release & Debug APKs
-        run: gradle assembleRelease assembleDebug --no-daemon
+      - name: Decode Upload Keystore from GitHub Secrets
+        if: ${{ env.KEYSTORE_B64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 --decode > "${{ runner.temp }}/ipvio-upload.jks"
+          echo "IPVIO_KEYSTORE_PATH=${{ runner.temp }}/ipvio-upload.jks" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK, Debug APK & Play Store AAB
+        env:
+          IPVIO_STORE_PASSWORD: ${{ secrets.IPVIO_STORE_PASSWORD }}
+          IPVIO_KEY_ALIAS: ${{ secrets.IPVIO_KEY_ALIAS }}
+          IPVIO_KEY_PASSWORD: ${{ secrets.IPVIO_KEY_PASSWORD }}
+        run: gradle assembleRelease assembleDebug bundleRelease --no-daemon
+
+      - name: Cleanup Temporary Keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/ipvio-upload.jks"
 
       - name: Prepare Release Assets
         run: |
-          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.1.0.apk
-          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.1.0-debug.apk
-          ls -lh IPVIO-Remote-Pro-v1.1.0*.apk
+          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.2.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.2.0-debug.apk
+          cp app/build/outputs/bundle/release/app-release.aab IPVIO-Remote-Pro-v1.2.0.aab
+          cp app/build/outputs/mapping/release/mapping.txt mapping-v1.2.0.txt
+          ls -lh IPVIO-Remote-Pro-v1.2.0* mapping-v1.2.0.txt
 
-      - name: Upload APK Artifacts
+      - name: Upload APK, AAB & R8 Mapping Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: IPVIO-Remote-Pro-v1.1.0
-          path: IPVIO-Remote-Pro-v1.1.0*.apk
+          name: IPVIO-Remote-Pro-v1.2.0
+          path: |
+            IPVIO-Remote-Pro-v1.2.0.apk
+            IPVIO-Remote-Pro-v1.2.0-debug.apk
+            IPVIO-Remote-Pro-v1.2.0.aab
+            mapping-v1.2.0.txt
 
       - name: Publish Direct Download GitHub Release
         if: github.ref == 'refs/heads/main'
@@ -47,21 +69,40 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat <<'EOF' > release_notes.md
-          ### IPVIO Remote Pro v1.1.0 (`com.ipvio.remote.pro`)
+          ### IPVIO Remote Pro v1.2.0 (`com.ipvio.remote.pro`)
 
-          - **تفعيل وإصلاح التقديم والتأخير (`-30s / -10s / +10s / +30s`) + شريط سحب زمني تفاعلي**: إصلاح أمر السيرفر إلى `c=skip&v=-30|-10|10|30` (مع دعم الضغط المطوّل للتكرار + شريط `Slider` للسحب لأي دقيقة في الفيلم أو الحلقة) وإصلاح `c=vol&v=1|-1` و`c=pause` وفلاتر الرياضة (`fav` / `mine`).
-          - **إصلاح وتطوير مدير التصنيفات (`مباشر / أفلام / مسلسلات`)**: تصحيح معرّف الأفلام إلى `a=movie` بدلاً من `movies`، وإلغاء اختفاء/قفز القائمة أثناء الإخفاء والترتيب، وإضافة **نافذة مدير التصنيفات الكامل** مع البحث الفوري وفلترة التصنيفات الظاهرة/المخفية وعرض كل التصنيفات بلا حدود.
-          - **نظام الإشعارات الذكية والريموت السريع من شاشة القفل**:
-            1. **إشعار الريموت السريع المستمر (هادئ بدون صوت)**: يعرض اسم القناة/الفيلم الحالي مع أزرار تحكم مباشرة من شاشة القفل وستارة الإشعارات (`⏪ -10ث | ⏸ إيقاف مؤقت | ⏩ +30ث` للأفلام، و`🔇 كتم | ⏯ تشغيل/إيقاف | 📺 قناة+` للبث المباشر).
-            2. **إشعار انطلاق المباريات المثبّتة والمفضلة**: تنبيه فوري عند بدء المباراة مع زر `📺 شاهد على التلفزيون`.
-            3. **إشعار عدّاد مؤقت النوم التفاعلي** مع زر `إلغاء المؤقت` وتنبيه تغيّر كود الاقتران.
-          - **تحديث مباشر فوق الإصدار السابق**: موقّع بنفس المفتاح الدائم (`Fixed Keystore`) — يتثبت مباشرة فوق `v1.0.0` بدون حذف بياناتك.
+          **Production, Security & Google Play Readiness Release**
+
+          - **الأمان والتشفير وجاهزية Google Play**:
+            - نقل بيانات التوقيع (`Keystore`) بالكامل إلى `GitHub Secrets` وحذف كلمات المرور الثابتة من الكود.
+            - تفعيل **R8 Minification & Resource Shrinking** مع إرفاق ملف `mapping.txt` وملف **`app-release.aab`** الجاهز للرفع على Google Play.
+            - تعطيل تقسيم اللغة في الـ AAB (`enableSplit = false`) لضمان عمل التبديل الفوري بين العربية والإنجليزية.
+            - استبعاد بيانات الاقتران من النسخ الاحتياطي السحابي (`backup_rules.xml` & `data_extraction_rules.xml`) وإخفاء رمز PIN (`••••`) مع زر إظهار مؤقت.
+            - بطاقة توضيحية قبل طلب صلاحية الكاميرا والإشعارات، وترخيص رسمي `All Rights Reserved — En. Youssef Reda`.
+          - **السرعة والسلاسة**:
+            - مراقبة شبكة الـ Wi-Fi عبر `WifiNetworkMonitor` مع `ConnectionPool` بدلاً من `cm.allNetworks` في كل ضغطة.
+            - تسلسل طلبات `NsdManager.resolveService` لمنع خطأ `FAILURE_ALREADY_ACTIVE`.
+            - تجميع ضغطات التقديم والتأخير السريعة (Skip Coalescing ~250ms) + إعادة اتصال ذكية (`Exponential Backoff`).
+            - تحميل وتخزين البوسترات عالمياً عبر `Coil` (25% RAM / 80 MB Disk) + `@Immutable` لنماذج البيانات.
+          - **الموثوقية في الخلفية (بدون صلاحيات محظورة)**:
+            - مؤقت النوم عبر `AlarmManager.setAndAllowWhileIdle` (بدون `USE_EXACT_ALARM`).
+            - تنبيهات المباريات المثبّتة عبر `WorkManager` مع قيد شبكة الـ Wi-Fi.
+          - **مميزات Pro الجديدة**:
+            - أزرار `HOME / MENU / INFO` ولوحة أرقام `Numpad (0–9)`.
+            - خيار ذكي في مؤقت النوم: **"عند نهاية الفيلم / الحلقة الحالية"**.
+            - بحث صوتي ثنائي اللغة (`ar-EG` / `en-US`) في شاشة البحث.
+            - استقبال روابط المشاركة (`ACTION_SEND`) لروابط الاقتران أو `M3U`.
+            - بلاطة الإعدادات السريعة (**Quick Settings Tile**) وويدجت الشاشة الرئيسية (`Mute | Play/Pause | CH- | CH+`).
+            - تصدير واستيراد الإعدادات بصيغة `JSON` عبر `SAF` (بدون صلاحيات تخزين).
+            - بطاقة **عن التطبيق والمطور والدعم التطوعي وإخلاء المسؤولية** داخل الإعدادات.
           EOF
-          gh release delete v1.1.0 --cleanup-tag -y 2>/dev/null || true
-          gh release create v1.1.0 \
-            IPVIO-Remote-Pro-v1.1.0.apk \
-            IPVIO-Remote-Pro-v1.1.0-debug.apk \
-            --title "IPVIO Remote Pro v1.1.0 — Skip Fix, Categories Manager Pro & Smart Notifications" \
+          gh release delete v1.2.0 --cleanup-tag -y 2>/dev/null || true
+          gh release create v1.2.0 \
+            IPVIO-Remote-Pro-v1.2.0.apk \
+            IPVIO-Remote-Pro-v1.2.0-debug.apk \
+            IPVIO-Remote-Pro-v1.2.0.aab \
+            mapping-v1.2.0.txt \
+            --title "IPVIO Remote Pro v1.2.0 — Security, Performance & Google Play Ready" \
             --notes-file release_notes.md \
             --latest
           rm -f release_notes.md

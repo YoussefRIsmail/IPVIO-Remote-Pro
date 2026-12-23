@@ -60,6 +60,7 @@ fun RemoteScreen(
     onControl: (cmd: String, value: String) -> Unit,
     onToggleTouchpad: () -> Unit,
     onSetSleepTimer: (Int) -> Unit,
+    onSetSleepTimerSeconds: (Int) -> Unit = { onSetSleepTimer(it / 60) },
     onAssignColourKey: (colourIndex: Int, hold: Boolean, wireValue: String) -> Unit,
     onGoConnect: () -> Unit
 ) {
@@ -68,11 +69,20 @@ fun RemoteScreen(
     var showSleepDialog by remember { mutableStateOf(false) }
 
     if (showSleepDialog) {
+        val pb = state.playback
+        val remainingVodSec = if (pb.active && !pb.live && pb.durSec > pb.posSec) {
+            (pb.durSec - pb.posSec).coerceAtLeast(10L).toInt()
+        } else 0
         SleepTimerDialog(
             isAr = isAr,
             currentMinutes = state.sleepMinutesLeft,
+            remainingVodSeconds = remainingVodSec,
             onSelect = {
                 onSetSleepTimer(it)
+                showSleepDialog = false
+            },
+            onSelectEndOfMedia = { sec ->
+                onSetSleepTimerSeconds(sec)
                 showSleepDialog = false
             },
             onDismiss = { showSleepDialog = false }
@@ -1059,7 +1069,9 @@ private fun ColourKeyEditorDialog(
 private fun SleepTimerDialog(
     isAr: Boolean,
     currentMinutes: Int,
+    remainingVodSeconds: Int = 0,
     onSelect: (Int) -> Unit,
+    onSelectEndOfMedia: (Int) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val options = listOf(0, 15, 30, 45, 60, 90, 120)
@@ -1075,6 +1087,27 @@ private fun SleepTimerDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (remainingVodSeconds >= 10) {
+                    val remMin = ((remainingVodSeconds + 59) / 60).coerceAtLeast(1)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectEndOfMedia(remainingVodSeconds) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = IpvioColors.AccentTint,
+                        border = BorderStroke(1.dp, IpvioColors.Accent)
+                    ) {
+                        Text(
+                            text = if (isAr)
+                                "🎬 عند نهاية الفيلم / الحلقة (~$remMin دقيقة)"
+                            else
+                                "🎬 End of current movie / episode (~$remMin min)",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            color = IpvioColors.Accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 options.forEach { mins ->
                     val active = (mins == 0 && currentMinutes == 0) || (mins > 0 && currentMinutes == mins)
                     Surface(
