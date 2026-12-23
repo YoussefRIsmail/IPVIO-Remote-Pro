@@ -1,13 +1,18 @@
 package com.ipvio.remote.pro
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -23,12 +28,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.ipvio.remote.pro.ui.components.StatusDot
 import com.ipvio.remote.pro.ui.components.ltrIsolate
 import com.ipvio.remote.pro.ui.screens.ConnectScreen
@@ -57,6 +63,22 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsState()
+            val context = LocalContext.current
+
+            // Prompt Android 13+ notification permission once so Quick Remote & Match Alerts work immediately
+            val notifPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { _ -> }
+
+            LaunchedEffect(state.quickRemoteNotif, state.smartAlertsNotif) {
+                if ((state.quickRemoteNotif || state.smartAlertsNotif) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
 
             LaunchedEffect(state.keepScreenOn) {
                 if (state.keepScreenOn) {
@@ -245,6 +267,8 @@ fun IpvioRemoteProApp(vm: RemoteViewModel) {
                 AppTab.REMOTE -> RemoteScreen(
                     state = state,
                     onKey = { k, hold -> vm.sendKey(k, hold = hold) },
+                    onPlayPause = vm::togglePlayPause,
+                    onSkip = vm::skipSeconds,
                     onControl = vm::control,
                     onToggleTouchpad = vm::toggleTouchpadMode,
                     onSetSleepTimer = vm::setSleepTimer,
@@ -285,6 +309,9 @@ fun IpvioRemoteProApp(vm: RemoteViewModel) {
                     onToggleKeepScreenOn = vm::toggleKeepScreenOn,
                     onToggleHardwareVolume = vm::toggleHardwareVolume,
                     onToggleTouchpad = vm::toggleTouchpadMode,
+                    onToggleQuickRemoteNotif = vm::toggleQuickRemoteNotif,
+                    onToggleSmartAlertsNotif = vm::toggleSmartAlertsNotif,
+                    onSendTestNotif = vm::sendTestNotification,
                     onSelectTvLanguage = vm::setTvLanguage,
                     onSwitchPlaylist = vm::switchPlaylist,
                     onPinPrimaryPlaylist = vm::pinAsPrimaryPlaylist,
@@ -296,7 +323,7 @@ fun IpvioRemoteProApp(vm: RemoteViewModel) {
                     onSendM3u = vm::sendM3uPlaylist,
                     onSendXtream = vm::sendXtreamPlaylist,
                     onSendStalker = vm::sendStalkerPlaylist,
-                    onLoadManagedCats = vm::loadManagedCategories,
+                    onLoadManagedCats = { vm.loadManagedCategories(it, silent = false) },
                     onToggleCatHidden = vm::toggleCategoryHidden,
                     onToggleCatFav = vm::toggleCategoryFav,
                     onMoveCat = vm::moveCategory,

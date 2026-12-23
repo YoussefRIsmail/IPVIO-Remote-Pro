@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ipvio.remote.pro.data.*
+import com.ipvio.remote.pro.notifications.IpvioNotificationHelper
+import com.ipvio.remote.pro.notifications.RemoteActionReceiver
+import com.ipvio.remote.pro.notifications.RemoteNotificationBus
 import com.ipvio.remote.pro.ui.theme.AppThemeId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 enum class AppTab { CONNECT, REMOTE, SEARCH, SETUP }
 
@@ -51,6 +55,8 @@ data class UiState(
     val keepScreenOn: Boolean = true,
     val hardwareVolumeControl: Boolean = false,
     val touchpadMode: Boolean = false,
+    val quickRemoteNotif: Boolean = true,
+    val smartAlertsNotif: Boolean = true,
     val themeId: AppThemeId = AppThemeId.IPVIO_NAVY,
     val appLanguage: AppLanguage = AppLanguage.AR,
     val searchViewMode: SearchViewMode = SearchViewMode.GRID,
@@ -66,6 +72,7 @@ data class UiState(
     // Playback, Sleep Timer & Colour Keys
     val playback: PlaybackState = PlaybackState(),
     val sleepMinutesLeft: Int = 0,
+    val sleepTotalMinutes: Int = 0,
     val colourKeys: ColourKeysConfig = ColourKeysConfig(),
 
     // Playlists & Primary Playlist
@@ -107,7 +114,7 @@ data class UiState(
     val sportTeams: List<SportTeam> = emptyList(),
     val selectedLeaguePath: String? = null,
 
-    // TV Setup, Managed Categories & Parental
+    // TV Setup, Managed Categories ("live" | "movie" | "series") & Parental
     val tvLangs: TvLangsResponse = TvLangsResponse(),
     val managedArea: String = "live",
     val managedCategories: List<ManagedCategory> = emptyList(),
@@ -128,18 +135,46 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private var scanJob: Job? = null
     private var pollJob: Job? = null
+    private var sportWatchJob: Job? = null
     private var searchJob: Job? = null
     private var lockoutJob: Job? = null
     private var sleepJob: Job? = null
     private var toastJob: Job? = null
     private var consecutivePollErrors = 0
 
+    // Notification deduplication & throttling state
+    private var lastNotifSignature: String = ""
+    private var lastNotifPosSec: Long = -100L
+    private val notifiedLiveMatchKeys = HashSet<String>()
+    private var seededInitialLiveMatches = false
+
     init {
+        IpvioNotificationHelper.ensureChannels(application)
+
+        // Listen to background notification action events (e.g. Cancel Sleep Timer / State Refresh)
+        viewModelScope.launch {
+            RemoteNotificationBus.events.collect { ev ->
+                when (ev) {
+                    RemoteActionReceiver.ACTION_CANCEL_SLEEP -> setSleepTimer(0)
+                    RemoteActionReceiver.ACTION_REFRESH_STATE -> {
+                        if (_uiState.value.isConnected) {
+                            delay(180)
+                            (api.getState() as? ApiResult.Success)?.let { r ->
+                                _uiState.update { it.copy(playback = r.data, latencyMs = r.latencyMs) }
+                                syncQuickRemoteNotification(force = true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             store.prefsFlow.collect { prefs ->
                 val curId = _uiState.value.currentDevice?.id
                 val updatedCur = curId?.let { id -> prefs.savedDevices.firstOrNull { it.id == id } }
                     ?: _uiState.value.currentDevice
+                val prevQuickNotif = _uiState.value.quickRemoteNotif
                 _uiState.update {
                     it.copy(
                         savedDevices = prefs.savedDevices,
@@ -151,10 +186,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         keepScreenOn = prefs.keepScreenOn,
                         hardwareVolumeControl = prefs.hardwareVolumeControl,
                         touchpadMode = prefs.touchpadMode,
+                        quickRemoteNotif = prefs.quickRemoteNotif,
+                        smartAlertsNotif = prefs.smartAlertsNotif,
                         themeId = prefs.themeId,
                         appLanguage = prefs.appLanguage,
                         searchViewMode = prefs.searchViewMode
                     )
+                }
+                if (!prefs.quickRemoteNotif && prevQuickNotif) {
+                    IpvioNotificationHelper.cancelQuickRemoteNotification(getApplication())
+                    lastNotifSignature = ""
+                } else if (prefs.quickRemoteNotif && !prevQuickNotif && _uiState.value.isConnected) {
+                    syncQuickRemoteNotification(force = true)
                 }
             }
         }
@@ -180,6 +223,36 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 _uiState.update { it.copy(activeTab = AppTab.CONNECT) }
             }
+        }
+    }
+
+    override fun onCleared() {
+        IpvioNotificationHelper.cancelQuickRemoteNotification(getApplication())
+        IpvioNotificationHelper.cancelSleepTimerNotification(getApplication())
+        super.onCleared()
+    }
+
+    private fun syncQuickRemoteNotification(force: Boolean = false) {
+        val st = _uiState.value
+        val app = getApplication<Application>()
+        if (!st.isConnected || !st.quickRemoteNotif || st.currentDevice == null) {
+            IpvioNotificationHelper.cancelQuickRemoteNotification(app)
+            lastNotifSignature = ""
+            return
+        }
+        val pb = st.playback
+        val sig = "${st.currentDevice.id}|${pb.active}|${pb.title}|${pb.playing}|${pb.live}|${st.isAr}"
+        val posMovedEnough = !pb.live && abs(pb.posSec - lastNotifPosSec) >= 10L
+        if (force || sig != lastNotifSignature || posMovedEnough) {
+            lastNotifSignature = sig
+            lastNotifPosSec = pb.posSec
+            IpvioNotificationHelper.updateQuickRemoteNotification(
+                context = app,
+                device = st.currentDevice,
+                playback = pb,
+                latencyMs = st.latencyMs,
+                isAr = st.isAr
+            )
         }
     }
 
@@ -221,7 +294,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     loadTvLanguages()
                     loadAdultState()
                     if (_uiState.value.managedCategories.isEmpty()) {
-                        loadManagedCategories(_uiState.value.managedArea)
+                        loadManagedCategories(_uiState.value.managedArea, silent = false)
                     }
                 }
                 AppTab.CONNECT -> {}
@@ -238,7 +311,20 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleKeepScreenOn() = viewModelScope.launch { store.setKeepScreenOn(!_uiState.value.keepScreenOn) }
     fun toggleHardwareVolume() = viewModelScope.launch { store.setHardwareVolume(!_uiState.value.hardwareVolumeControl) }
     fun toggleTouchpadMode() = viewModelScope.launch { store.setTouchpadMode(!_uiState.value.touchpadMode) }
+    fun toggleQuickRemoteNotif() = viewModelScope.launch { store.setQuickRemoteNotif(!_uiState.value.quickRemoteNotif) }
+    fun toggleSmartAlertsNotif() = viewModelScope.launch { store.setSmartAlertsNotif(!_uiState.value.smartAlertsNotif) }
     fun setShowQrScanner(show: Boolean) = _uiState.update { it.copy(showQrScanner = show) }
+
+    fun sendTestNotification() {
+        val st = _uiState.value
+        val ok = IpvioNotificationHelper.sendTestNotification(getApplication(), st.currentDevice, st.isAr)
+        if (ok) {
+            if (st.isConnected && st.quickRemoteNotif) syncQuickRemoteNotification(force = true)
+            flashStatus("تم إرسال إشعار تجريبي — اسحب ستارة الإشعارات", "Test notification sent — check notification shade")
+        } else {
+            flashError("فعّل إذن الإشعارات للتطبيق من إعدادات النظام", "Please grant Notification permission in system settings")
+        }
+    }
 
     // Discovery & Pairing
     fun startScan() {
@@ -338,7 +424,6 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun connectFromUi(hostInput: String, portInput: Int, codeInput: String, name: String = "IPVIO Stream TV") {
         if (_uiState.value.lockoutSeconds > 0) return
-        // Allow full URL pasted into host box!
         val maybeParsed = if (hostInput.contains("/") || hostInput.contains("?") || hostInput.contains(":")) {
             LanScanner.parseRemoteUrl(hostInput)
         } else null
@@ -377,6 +462,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 store.saveDevice(saved)
                 consecutivePollErrors = 0
+                seededInitialLiveMatches = false
+                notifiedLiveMatchKeys.clear()
                 _uiState.update {
                     it.copy(
                         isConnecting = false,
@@ -391,10 +478,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         activeTab = AppTab.REMOTE
                     )
                 }
+                syncQuickRemoteNotification(force = true)
                 startPolling()
+                startSportMatchAlertWatcher()
                 loadColourKeys()
                 loadPlaylists()
                 loadBrowseHome()
+                loadManagedCategories(_uiState.value.managedArea, silent = true)
                 flashStatus("متصل بـ $host", "Connected to $host")
                 true
             }
@@ -436,6 +526,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun disconnect() {
         pollJob?.cancel()
+        sportWatchJob?.cancel()
+        IpvioNotificationHelper.cancelQuickRemoteNotification(getApplication())
+        lastNotifSignature = ""
         _uiState.update {
             it.copy(
                 isConnected = false,
@@ -454,9 +547,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     is ApiResult.Success -> {
                         consecutivePollErrors = 0
                         _uiState.update { it.copy(playback = r.data, latencyMs = r.latencyMs) }
+                        syncQuickRemoteNotification(force = false)
                     }
                     is ApiResult.WrongCode -> {
                         val cur = _uiState.value.currentDevice
+                        IpvioNotificationHelper.cancelQuickRemoteNotification(getApplication())
+                        if (_uiState.value.smartAlertsNotif && cur != null) {
+                            IpvioNotificationHelper.notifyPinRotated(getApplication(), cur.host, _uiState.value.isAr)
+                        }
                         _uiState.update {
                             it.copy(
                                 isConnected = false,
@@ -475,6 +573,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     is ApiResult.Error -> {
                         consecutivePollErrors++
                         if (consecutivePollErrors >= 5) {
+                            IpvioNotificationHelper.cancelQuickRemoteNotification(getApplication())
                             _uiState.update { it.copy(isConnected = false) }
                             break
                         }
@@ -485,7 +584,41 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Remote Keys, Controls, Hardware Volume & Sleep Timer
+    /** Background watcher that alerts the user when a pinned or favorite match goes LIVE on TV. */
+    private fun startSportMatchAlertWatcher() {
+        sportWatchJob?.cancel()
+        sportWatchJob = viewModelScope.launch {
+            delay(8_000L)
+            while (isActive && _uiState.value.isConnected) {
+                if (_uiState.value.smartAlertsNotif) {
+                    val pinned = (api.getSports("mine") as? ApiResult.Success)?.data?.second.orEmpty()
+                    val favs = (api.getSports("fav") as? ApiResult.Success)?.data?.second.orEmpty()
+                    val tracked = (pinned + favs).distinctBy { it.key }
+                    val dev = _uiState.value.currentDevice
+                    if (dev != null) {
+                        for (g in tracked) {
+                            if (g.state == 1 && g.key.isNotBlank()) {
+                                if (!seededInitialLiveMatches) {
+                                    // Seed already-live matches on initial connect so we only alert on new kickoffs or unnotified pinned matches
+                                    if (g.pinned && notifiedLiveMatchKeys.add(g.key)) {
+                                        IpvioNotificationHelper.notifyMatchKickoff(getApplication(), g, dev, _uiState.value.isAr)
+                                    } else {
+                                        notifiedLiveMatchKeys.add(g.key)
+                                    }
+                                } else if (notifiedLiveMatchKeys.add(g.key)) {
+                                    IpvioNotificationHelper.notifyMatchKickoff(getApplication(), g, dev, _uiState.value.isAr)
+                                }
+                            }
+                        }
+                        seededInitialLiveMatches = true
+                    }
+                }
+                delay(75_000L)
+            }
+        }
+    }
+
+    // Remote Keys, Verified Playback Controls (skip, pause, vol, stop), Hardware Volume & Sleep Timer
     fun sendKey(key: RemoteKey, hold: Boolean = false, repeat: Int = 0) {
         if (!_uiState.value.isConnected) {
             _uiState.update { it.copy(activeTab = AppTab.CONNECT) }
@@ -496,6 +629,41 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Smart Play/Pause: uses `/api/ctl?c=pause` during active playback (ExoPlayer direct) or `/api/key?k=playpause` otherwise. */
+    fun togglePlayPause() {
+        val st = _uiState.value
+        if (!st.isConnected) {
+            _uiState.update { it.copy(activeTab = AppTab.CONNECT) }
+            return
+        }
+        if (st.playback.active) {
+            _uiState.update { it.copy(playback = it.playback.copy(playing = !it.playback.playing)) }
+            control("pause", "")
+        } else {
+            sendKey(RemoteKey.PLAY_PAUSE, hold = false)
+        }
+    }
+
+    /**
+     * Verified IPVIO TV skip command (`/api/ctl?c=skip&v=-30|-10|10|30` — NO '+' prefix!).
+     * Works for both -30s/-10s/+10s/+30s buttons AND interactive VOD progress bar scrubbing.
+     */
+    fun skipSeconds(deltaSec: Int) {
+        if (deltaSec == 0) return
+        val st = _uiState.value
+        if (!st.isConnected) {
+            _uiState.update { it.copy(activeTab = AppTab.CONNECT) }
+            return
+        }
+        // Optimistic UI update on VOD timeline
+        if (st.playback.active && !st.playback.live && st.playback.durSec > 0) {
+            val nextPos = (st.playback.posSec + deltaSec).coerceIn(0L, st.playback.durSec)
+            _uiState.update { it.copy(playback = it.playback.copy(posSec = nextPos)) }
+        }
+        // Note: deltaSec.toString() produces "-30", "-10", "10", "30" without a leading '+'
+        control("skip", deltaSec.toString())
+    }
+
     fun control(cmd: String, value: String = "") {
         if (!_uiState.value.isConnected) {
             _uiState.update { it.copy(activeTab = AppTab.CONNECT) }
@@ -503,9 +671,10 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             api.control(cmd, value)
-            delay(150)
+            delay(160)
             (api.getState() as? ApiResult.Success)?.let { r ->
                 _uiState.update { it.copy(playback = r.data, latencyMs = r.latencyMs) }
+                syncQuickRemoteNotification(force = false)
             }
         }
     }
@@ -513,26 +682,43 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun onHardwareVolumeKey(volumeUp: Boolean): Boolean {
         val st = _uiState.value
         if (!st.isConnected || !st.hardwareVolumeControl) return false
-        control("vol", if (volumeUp) "+1" else "-1")
+        // Verified IPVIO volume command: c=vol & v=1 or -1 (no '+' prefix)
+        control("vol", if (volumeUp) "1" else "-1")
         return true
     }
 
     fun setSleepTimer(minutes: Int) {
         sleepJob?.cancel()
+        val app = getApplication<Application>()
         if (minutes <= 0) {
-            _uiState.update { it.copy(sleepMinutesLeft = 0) }
+            _uiState.update { it.copy(sleepMinutesLeft = 0, sleepTotalMinutes = 0) }
+            IpvioNotificationHelper.cancelSleepTimerNotification(app)
             flashStatus("تم إلغاء مؤقت النوم", "Sleep timer cancelled")
             return
         }
-        _uiState.update { it.copy(sleepMinutesLeft = minutes) }
+        _uiState.update { it.copy(sleepMinutesLeft = minutes, sleepTotalMinutes = minutes) }
         flashStatus("مؤقت النوم بعد $minutes دقيقة", "Sleep timer set for $minutes min")
         sleepJob = viewModelScope.launch {
             for (m in minutes downTo 1) {
                 _uiState.update { it.copy(sleepMinutesLeft = m) }
+                if (_uiState.value.smartAlertsNotif) {
+                    IpvioNotificationHelper.updateSleepTimerNotification(
+                        context = app,
+                        device = _uiState.value.currentDevice,
+                        minutesLeft = m,
+                        totalMinutes = minutes,
+                        isAr = _uiState.value.isAr
+                    )
+                }
                 delay(60_000L)
             }
-            _uiState.update { it.copy(sleepMinutesLeft = 0) }
+            _uiState.update { it.copy(sleepMinutesLeft = 0, sleepTotalMinutes = 0) }
             api.control("stop")
+            if (_uiState.value.smartAlertsNotif) {
+                IpvioNotificationHelper.notifySleepTimerFinished(app, _uiState.value.isAr)
+            } else {
+                IpvioNotificationHelper.cancelSleepTimerNotification(app)
+            }
             flashStatus("انتهى مؤقت النوم وتم إيقاف البث", "Sleep timer finished — playback stopped")
         }
     }
@@ -550,7 +736,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun assignColourKey(colourIndex: Int, hold: Boolean, wireValue: String) {
         val slot = (colourIndex * 2) + if (hold) 1 else 0
         viewModelScope.launch {
-            when (val r = api.setColourKey(slot, wireValue)) {
+            when (api.setColourKey(slot, wireValue)) {
                 is ApiResult.Success -> {
                     loadColourKeys()
                     flashStatus("تم تحديث وظيفة الزر الملون", "Colour button updated")
@@ -585,6 +771,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 delay(400)
                 loadPlaylists()
                 loadBrowseHome()
+                loadManagedCategories(_uiState.value.managedArea, silent = true)
                 flashStatus("تم تفعيل القائمة على التلفزيون", "Playlist switched on TV")
             }
         }
@@ -894,6 +1081,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 delay(320)
                 (api.getState() as? ApiResult.Success)?.let { r ->
                     _uiState.update { it.copy(playback = r.data, latencyMs = r.latencyMs) }
+                    syncQuickRemoteNotification(force = true)
                 }
             }
         }
@@ -923,7 +1111,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Sports Hub & Leagues/Teams
+    // Sports Hub & Leagues/Teams (wire filters: "today", "live", "fav", "mine")
     fun loadSports(filter: String = _uiState.value.sportFilter) {
         if (!_uiState.value.isConnected) return
         _uiState.update { it.copy(sportFilter = filter, isLoadingSports = true) }
@@ -954,6 +1142,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             (api.togglePinSport(key) as? ApiResult.Success)?.let { r ->
                 _uiState.update { st ->
                     st.copy(sportGames = st.sportGames.map { if (it.key == key) it.copy(pinned = r.data) else it })
+                }
+                if (r.data) {
+                    flashStatus("📌 تم تثبيت المباراة وستصلك إشعارات انطلاقها", "📌 Match pinned — kickoff alert enabled")
                 }
             }
         }
@@ -988,7 +1179,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // TV Languages, Managed Categories, and Adult Filter
+    // TV Languages, Managed Categories ("live" | "movie" | "series"), and Adult Filter
     fun loadTvLanguages() {
         if (!_uiState.value.isConnected) return
         viewModelScope.launch {
@@ -1007,13 +1198,34 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadManagedCategories(area: String = _uiState.value.managedArea) {
+    /**
+     * Loads managed categories for `area` ("live", "movie", or "series").
+     * When `silent = true`, refreshes in-place without collapsing the UI list or resetting scroll position!
+     */
+    fun loadManagedCategories(area: String = _uiState.value.managedArea, silent: Boolean = false) {
         if (!_uiState.value.isConnected) return
-        _uiState.update { it.copy(managedArea = area, isLoadingManagedCats = true) }
+        // Normalize any legacy "movies" or short codes to exact IPVIO TV wire areas: "live", "movie", "series"
+        val wireArea = when (area) {
+            "movies", "m", "movie" -> "movie"
+            "s", "series" -> "series"
+            else -> "live"
+        }
+        val areaChanged = _uiState.value.managedArea != wireArea
+        _uiState.update {
+            it.copy(
+                managedArea = wireArea,
+                managedCategories = if (areaChanged && !silent) emptyList() else it.managedCategories,
+                isLoadingManagedCats = if (silent) false else (areaChanged || it.managedCategories.isEmpty())
+            )
+        }
         viewModelScope.launch {
-            when (val r = api.getManagedCategories(area)) {
-                is ApiResult.Success -> _uiState.update {
-                    it.copy(managedCategories = r.data, isLoadingManagedCats = false)
+            when (val r = api.getManagedCategories(wireArea)) {
+                is ApiResult.Success -> {
+                    if (_uiState.value.managedArea == wireArea) {
+                        _uiState.update {
+                            it.copy(managedCategories = r.data, isLoadingManagedCats = false)
+                        }
+                    }
                 }
                 else -> _uiState.update { it.copy(isLoadingManagedCats = false) }
             }
@@ -1022,26 +1234,69 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleCategoryHidden(cat: ManagedCategory) {
         val area = _uiState.value.managedArea
+        val nextHidden = !cat.hidden
+        // Instant optimistic update — zero flicker or scroll jump!
+        _uiState.update { st ->
+            st.copy(
+                managedCategories = st.managedCategories.map {
+                    if (it.group == cat.group && it.isGenre == cat.isGenre) it.copy(hidden = nextHidden) else it
+                }
+            )
+        }
         viewModelScope.launch {
-            if (api.setCategoryHidden(area, cat.group, !cat.hidden) is ApiResult.Success) {
-                loadManagedCategories(area)
+            if (api.setCategoryHidden(area, cat.group, nextHidden) is ApiResult.Success) {
+                delay(150)
+                loadManagedCategories(area, silent = true)
+            } else {
+                flashError("تعذر تحديث إخفاء التصنيف", "Failed to toggle category visibility")
+                loadManagedCategories(area, silent = true)
             }
         }
     }
 
     fun toggleCategoryFav(cat: ManagedCategory) {
+        val area = _uiState.value.managedArea
+        if (cat.isGenre || area != "live") return
+        val nextFav = !cat.fav
+        _uiState.update { st ->
+            st.copy(
+                managedCategories = st.managedCategories.map {
+                    if (it.group == cat.group && !it.isGenre) it.copy(fav = nextFav) else it
+                }
+            )
+        }
         viewModelScope.launch {
             if (api.toggleCategoryFav(cat.group) is ApiResult.Success) {
-                loadManagedCategories(_uiState.value.managedArea)
+                delay(150)
+                loadManagedCategories(area, silent = true)
+            } else {
+                loadManagedCategories(area, silent = true)
             }
         }
     }
 
     fun moveCategory(cat: ManagedCategory, dir: String) {
         val area = _uiState.value.managedArea
+        // Optimistic neighbor swap within same section (genre vs non-genre)
+        _uiState.update { st ->
+            val list = st.managedCategories.toMutableList()
+            val idx = list.indexOfFirst { it.group == cat.group && it.isGenre == cat.isGenre }
+            if (idx >= 0) {
+                val targetIdx = if (dir == "up") idx - 1 else idx + 1
+                if (targetIdx in list.indices && list[targetIdx].isGenre == cat.isGenre) {
+                    val tmp = list[idx]
+                    list[idx] = list[targetIdx]
+                    list[targetIdx] = tmp
+                }
+            }
+            st.copy(managedCategories = list)
+        }
         viewModelScope.launch {
             if (api.moveCategory(area, cat.group, dir) is ApiResult.Success) {
-                loadManagedCategories(area)
+                delay(150)
+                loadManagedCategories(area, silent = true)
+            } else {
+                loadManagedCategories(area, silent = true)
             }
         }
     }

@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -43,5 +44,9 @@
                     android:pathPrefix="/r" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".notifications.RemoteActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>

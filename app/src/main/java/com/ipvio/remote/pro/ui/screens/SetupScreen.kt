@@ -1,31 +1,42 @@
 package com.ipvio.remote.pro.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ipvio.remote.pro.data.AppLanguage
 import com.ipvio.remote.pro.data.ManagedCategory
 import com.ipvio.remote.pro.data.PlaylistItem
+import com.ipvio.remote.pro.notifications.IpvioNotificationHelper
 import com.ipvio.remote.pro.ui.components.SectionCard
 import com.ipvio.remote.pro.ui.components.StatusDot
 import com.ipvio.remote.pro.ui.components.ltrIsolate
@@ -43,6 +54,9 @@ fun SetupScreen(
     onToggleKeepScreenOn: () -> Unit,
     onToggleHardwareVolume: () -> Unit,
     onToggleTouchpad: () -> Unit,
+    onToggleQuickRemoteNotif: () -> Unit,
+    onToggleSmartAlertsNotif: () -> Unit,
+    onSendTestNotif: () -> Unit,
     onSelectTvLanguage: (String) -> Unit,
     onSwitchPlaylist: (Int) -> Unit,
     onPinPrimaryPlaylist: (PlaylistItem) -> Unit,
@@ -62,10 +76,18 @@ fun SetupScreen(
     onDisconnect: () -> Unit
 ) {
     val isAr = state.isAr
+    val context = LocalContext.current
     var renamingPl by remember { mutableStateOf<PlaylistItem?>(null) }
     var editingXtreamPl by remember { mutableStateOf<PlaylistItem?>(null) }
     var deletingPl by remember { mutableStateOf<PlaylistItem?>(null) }
     var adultPinTargetHide by remember { mutableStateOf<Boolean?>(null) }
+    var showFullCategoriesModal by remember { mutableStateOf(false) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onSendTestNotif()
+    }
 
     // Add playlist inputs
     var addType by remember { mutableIntStateOf(0) } // 0 = M3U, 1 = Xtream, 2 = Stalker
@@ -76,6 +98,17 @@ fun SetupScreen(
     var xtPass by remember { mutableStateOf("") }
     var stPortal by remember { mutableStateOf("") }
     var stMac by remember { mutableStateOf("") }
+
+    if (showFullCategoriesModal) {
+        FullCategoriesManagerDialog(
+            state = state,
+            onSelectArea = onLoadManagedCats,
+            onToggleHidden = onToggleCatHidden,
+            onToggleFav = onToggleCatFav,
+            onMove = onMoveCat,
+            onDismiss = { showFullCategoriesModal = false }
+        )
+    }
 
     renamingPl?.let { pl ->
         var txt by remember(pl) { mutableStateOf(pl.name) }
@@ -220,7 +253,69 @@ fun SetupScreen(
         contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Five Dark Cinema & OLED Themes
+        // 1. Smart Notifications & Lock-Screen Quick Remote Card
+        item {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = IpvioColors.Accent
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isAr) "الإشعارات الذكية والريموت السريع" else "Smart Notifications & Lock-Screen Remote",
+                        color = IpvioColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                SettingSwitchRow(
+                    title = if (isAr) "ريموت سريع في شاشة القفل وستارة الإشعارات" else "Lock-Screen & Shade Quick Remote",
+                    subtitle = if (isAr)
+                        "يعرض اسم القناة/الفيلم الحالي مع أزرار (-10ث / إيقاف مؤقت / +30ث / كتم / قناة+) بدون فتح التطبيق"
+                    else
+                        "Control Play/Pause, -10s/+30s, Mute, and CH+ right from your notification shade",
+                    checked = state.quickRemoteNotif,
+                    onToggle = onToggleQuickRemoteNotif
+                )
+                SettingSwitchRow(
+                    title = if (isAr) "تنبيهات المباريات المثبّتة ومؤقت النوم" else "Pinned Match Kickoff & Sleep Timer Alerts",
+                    subtitle = if (isAr)
+                        "إشعار فوري عند بدء مباراة مثبّتة بزر مشاهدة مباشر، وعدّاد لمؤقت إيقاف التلفزيون"
+                    else
+                        "Alert when pinned/favorite matches go LIVE + interactive sleep timer countdown",
+                    checked = state.smartAlertsNotif,
+                    onToggle = onToggleSmartAlertsNotif
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !IpvioNotificationHelper.canPost(context)
+                        ) {
+                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            onSendTestNotif()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, IpvioColors.Accent),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Notifications, contentDescription = null, tint = IpvioColors.Accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isAr) "تفعيل وتجربة الإشعارات الآن" else "Enable & Test Notification Now",
+                        color = IpvioColors.Accent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // 2. Five Dark Cinema & OLED Themes
         item {
             SectionCard {
                 Text(
@@ -270,7 +365,7 @@ fun SetupScreen(
             }
         }
 
-        // 2. App Language & Pro Remote Behavior
+        // 3. App Language & Pro Remote Behavior
         item {
             SectionCard {
                 Text(
@@ -325,7 +420,125 @@ fun SetupScreen(
 
         // TV-connected sections
         if (state.isConnected) {
-            // 3. TV Interface Language (/api/langs)
+            // 4. Categories Manager ("live" | "movie" | "series" — zero jump, full modal + quick preview)
+            item {
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAr) "ترتيب وإخفاء التصنيفات على التلفزيون" else "Manage TV Categories",
+                                color = IpvioColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val totalCount = state.managedCategories.size
+                            val hiddenCount = state.managedCategories.count { it.hidden }
+                            if (totalCount > 0) {
+                                Text(
+                                    text = if (isAr)
+                                        "الإجمالي: $totalCount تصنيف • المخفي: $hiddenCount"
+                                    else
+                                        "Total: $totalCount • Hidden: $hiddenCount",
+                                    color = IpvioColors.AccentSoft,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onLoadManagedCats(state.managedArea) }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = IpvioColors.Accent)
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    // Exact IPVIO TV server area codes: "live", "movie" (singular!), "series"
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "live" to (if (isAr) "مباشر" else "Live"),
+                            "movie" to (if (isAr) "أفلام" else "Movies"),
+                            "series" to (if (isAr) "مسلسلات" else "Series")
+                        ).forEach { (area, label) ->
+                            FilterChip(
+                                selected = state.managedArea == area,
+                                onClick = { onLoadManagedCats(area) },
+                                label = { Text(label, fontWeight = if (state.managedArea == area) FontWeight.Bold else FontWeight.Normal) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Button(
+                        onClick = {
+                            if (state.managedCategories.isEmpty()) onLoadManagedCats(state.managedArea)
+                            showFullCategoriesModal = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = IpvioColors.Accent,
+                            contentColor = IpvioColors.FocusInk
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isAr)
+                                "فتح مدير التصنيفات الكامل مع البحث (${state.managedCategories.size})"
+                            else
+                                "Open Full Categories Manager (${state.managedCategories.size})",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    if (state.isLoadingManagedCats && state.managedCategories.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(26.dp), color = IpvioColors.Accent)
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            state.managedCategories.take(8).forEach { cat ->
+                                ManagedCategoryRow(
+                                    cat = cat,
+                                    area = state.managedArea,
+                                    isAr = isAr,
+                                    onToggleFav = { onToggleCatFav(cat) },
+                                    onToggleHidden = { onToggleCatHidden(cat) },
+                                    onMoveUp = { onMoveCat(cat, "up") },
+                                    onMoveDown = { onMoveCat(cat, "down") }
+                                )
+                            }
+                            if (state.managedCategories.size > 8) {
+                                TextButton(
+                                    onClick = { showFullCategoriesModal = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (isAr)
+                                            "عرض وإدارة كل الـ ${state.managedCategories.size} تصنيف..."
+                                        else
+                                            "View & manage all ${state.managedCategories.size} categories...",
+                                        color = IpvioColors.Accent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. TV Interface Language (/api/langs)
             if (state.tvLangs.available.isNotEmpty()) {
                 item {
                     SectionCard {
@@ -352,7 +565,7 @@ fun SetupScreen(
                 }
             }
 
-            // 4. Full Playlists Manager + Primary Pin + Add M3U / Xtream / Stalker
+            // 6. Full Playlists Manager + Primary Pin + Add M3U / Xtream / Stalker
             item {
                 SectionCard {
                     Row(
@@ -591,14 +804,14 @@ fun SetupScreen(
                             contentColor = IpvioColors.FocusInk
                         )
                     ) {
-                        Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (isAr) "إرسال للتلفزيون" else "Send to TV", fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
-            // 5. Parental / +18 Filter (/api/adult)
+            // 7. Parental / +18 Filter (/api/adult)
             item {
                 SectionCard {
                     Text(
@@ -625,85 +838,7 @@ fun SetupScreen(
                 }
             }
 
-            // 6. Categories Manager (/api/vcats)
-            item {
-                SectionCard {
-                    Text(
-                        text = if (isAr) "ترتيب وإخفاء التصنيفات على التلفزيون" else "Manage TV Categories",
-                        color = IpvioColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "live" to (if (isAr) "مباشر" else "Live"),
-                            "movies" to (if (isAr) "أفلام" else "Movies"),
-                            "series" to (if (isAr) "مسلسلات" else "Series")
-                        ).forEach { (area, label) ->
-                            FilterChip(
-                                selected = state.managedArea == area,
-                                onClick = { onLoadManagedCats(area) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (state.isLoadingManagedCats) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = IpvioColors.Accent)
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            state.managedCategories.take(30).forEach { cat ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = IpvioColors.SurfaceRaised,
-                                    border = BorderStroke(1.dp, IpvioColors.Hairline)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = cat.displayName,
-                                            color = if (cat.hidden) IpvioColors.TextMuted else IpvioColors.TextPrimary,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(onClick = { onToggleCatFav(cat) }, modifier = Modifier.size(30.dp)) {
-                                            Icon(
-                                                imageVector = if (cat.fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                contentDescription = "Fav",
-                                                tint = if (cat.fav) IpvioColors.KeyYellow else IpvioColors.TextMuted,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                        IconButton(onClick = { onToggleCatHidden(cat) }, modifier = Modifier.size(30.dp)) {
-                                            Icon(
-                                                imageVector = if (cat.hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                contentDescription = "Hide",
-                                                tint = if (cat.hidden) IpvioColors.Danger else IpvioColors.Accent,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                        IconButton(onClick = { onMoveCat(cat, "up") }, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Up", tint = IpvioColors.TextSecondary)
-                                        }
-                                        IconButton(onClick = { onMoveCat(cat, "down") }, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Down", tint = IpvioColors.TextSecondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 7. Disconnect
+            // 8. Disconnect
             item {
                 OutlinedButton(
                     onClick = onDisconnect,
@@ -718,6 +853,246 @@ fun SetupScreen(
                         color = IpvioColors.Danger,
                         fontWeight = FontWeight.Bold
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManagedCategoryRow(
+    cat: ManagedCategory,
+    area: String,
+    isAr: Boolean,
+    onToggleFav: () -> Unit,
+    onToggleHidden: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (cat.hidden) IpvioColors.Surface else IpvioColors.SurfaceRaised,
+        border = BorderStroke(
+            1.dp,
+            if (cat.hidden) IpvioColors.Danger.copy(alpha = 0.35f) else IpvioColors.Hairline
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = cat.displayName,
+                    color = if (cat.hidden) IpvioColors.TextMuted else IpvioColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = if (cat.fav) FontWeight.Bold else FontWeight.Medium,
+                    textDecoration = if (cat.hidden) TextDecoration.LineThrough else TextDecoration.None,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val badges = buildList {
+                    if (cat.isGenre) add(if (isAr) "تصنيف تلقائي" else "Auto Genre")
+                    if (cat.count > 0) add("${cat.count}")
+                    if (cat.hidden) add(if (isAr) "مخفي على التلفزيون" else "Hidden on TV")
+                }.joinToString(" • ")
+                if (badges.isNotEmpty()) {
+                    Text(
+                        text = badges,
+                        color = if (cat.hidden) IpvioColors.Danger else IpvioColors.TextMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            // Favorite star only applies to Live non-genre groups on IPVIO TV server
+            if (!cat.isGenre && area == "live") {
+                IconButton(onClick = onToggleFav, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = if (cat.fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = "Fav",
+                        tint = if (cat.fav) IpvioColors.KeyYellow else IpvioColors.TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            IconButton(onClick = onToggleHidden, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = if (cat.hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = "Toggle Visibility",
+                    tint = if (cat.hidden) IpvioColors.Danger else IpvioColors.Accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            if (!cat.isGenre) {
+                IconButton(onClick = onMoveUp, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move Up", tint = IpvioColors.TextSecondary)
+                }
+                IconButton(onClick = onMoveDown, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move Down", tint = IpvioColors.TextSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullCategoriesManagerDialog(
+    state: UiState,
+    onSelectArea: (String) -> Unit,
+    onToggleHidden: (ManagedCategory) -> Unit,
+    onToggleFav: (ManagedCategory) -> Unit,
+    onMove: (ManagedCategory, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isAr = state.isAr
+    var filterQuery by remember { mutableStateOf("") }
+    var visibilityFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Visible, 2 = Hidden
+
+    val filtered = remember(state.managedCategories, filterQuery, visibilityFilter) {
+        state.managedCategories.filter { cat ->
+            val matchesVis = when (visibilityFilter) {
+                1 -> !cat.hidden
+                2 -> cat.hidden
+                else -> true
+            }
+            val matchesQuery = filterQuery.isBlank() ||
+                cat.displayName.contains(filterQuery.trim(), ignoreCase = true) ||
+                cat.group.contains(filterQuery.trim(), ignoreCase = true)
+            matchesVis && matchesQuery
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.88f),
+            shape = RoundedCornerShape(24.dp),
+            color = IpvioColors.Surface,
+            border = BorderStroke(1.dp, IpvioColors.Hairline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isAr) "إدارة وترتيب تصنيفات التلفزيون" else "TV Categories Manager",
+                        color = IpvioColors.TextPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = IpvioColors.TextSecondary)
+                    }
+                }
+
+                // Exact server areas: "live" | "movie" (singular!) | "series"
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "live" to (if (isAr) "مباشر" else "Live"),
+                        "movie" to (if (isAr) "أفلام" else "Movies"),
+                        "series" to (if (isAr) "مسلسلات" else "Series")
+                    ).forEach { (area, label) ->
+                        FilterChip(
+                            selected = state.managedArea == area,
+                            onClick = { onSelectArea(area) },
+                            label = { Text(label, fontWeight = if (state.managedArea == area) FontWeight.Bold else FontWeight.Normal) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = IpvioColors.Accent) },
+                    trailingIcon = {
+                        if (filterQuery.isNotEmpty()) {
+                            IconButton(onClick = { filterQuery = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear")
+                            }
+                        }
+                    },
+                    placeholder = {
+                        Text(if (isAr) "ابحث في التصنيفات..." else "Filter categories...", fontSize = 13.sp)
+                    }
+                )
+
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = visibilityFilter == 0,
+                        onClick = { visibilityFilter = 0 },
+                        label = { Text(if (isAr) "الكل (${state.managedCategories.size})" else "All (${state.managedCategories.size})") }
+                    )
+                    FilterChip(
+                        selected = visibilityFilter == 1,
+                        onClick = { visibilityFilter = 1 },
+                        label = { Text(if (isAr) "الظاهرة" else "Visible") }
+                    )
+                    FilterChip(
+                        selected = visibilityFilter == 2,
+                        onClick = { visibilityFilter = 2 },
+                        label = { Text(if (isAr) "المخفية (${state.managedCategories.count { it.hidden }})" else "Hidden (${state.managedCategories.count { it.hidden }})") }
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                if (state.isLoadingManagedCats && state.managedCategories.isEmpty()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = IpvioColors.Accent)
+                    }
+                } else if (filtered.isEmpty()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (isAr) "لا توجد تصنيفات مطابقة" else "No matching categories",
+                            color = IpvioColors.TextMuted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filtered, key = { "${state.managedArea}_${it.isGenre}_${it.group}" }) { cat ->
+                            ManagedCategoryRow(
+                                cat = cat,
+                                area = state.managedArea,
+                                isAr = isAr,
+                                onToggleFav = { onToggleFav(cat) },
+                                onToggleHidden = { onToggleHidden(cat) },
+                                onMoveUp = { onMove(cat, "up") },
+                                onMoveDown = { onMove(cat, "down") }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = IpvioColors.Accent,
+                        contentColor = IpvioColors.FocusInk
+                    )
+                ) {
+                    Text(if (isAr) "تم" else "Done", fontWeight = FontWeight.Bold)
                 }
             }
         }

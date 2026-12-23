@@ -31,15 +31,15 @@ jobs:
 
       - name: Prepare Release Assets
         run: |
-          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.0.0.apk
-          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.0.0-debug.apk
-          ls -lh IPVIO-Remote-Pro-v1.0.0*.apk
+          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.1.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.1.0-debug.apk
+          ls -lh IPVIO-Remote-Pro-v1.1.0*.apk
 
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: IPVIO-Remote-Pro-v1.0.0
-          path: IPVIO-Remote-Pro-v1.0.0*.apk
+          name: IPVIO-Remote-Pro-v1.1.0
+          path: IPVIO-Remote-Pro-v1.1.0*.apk
 
       - name: Publish Direct Download GitHub Release
         if: github.ref == 'refs/heads/main'
@@ -47,20 +47,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat <<'EOF' > release_notes.md
-          ### IPVIO Remote Pro v1.0.0 (`com.ipvio.remote.pro`)
+          ### IPVIO Remote Pro v1.1.0 (`com.ipvio.remote.pro`)
 
-          - **Direct Wi-Fi Socket Binding (`TRANSPORT_WIFI`)**: يكتشف التلفزيون ويتصل به فوراً حتى مع تشغيل بيانات الهاتف (4G/5G) + دعم mDNS وفحص متدرج لطيف على الراوتر.
-          - **In-App QR Code Scanner**: مسح رمز QR الخاص بتلفزيون IPVIO بالكاميرا مباشرة للاقتران الفوري بدون كتابة IP أو PIN.
-          - **Full Remote + Swipe Touchpad + Hardware Volume + Sleep Timer**: اتجاه LTR ثابت للـ D-Pad وأعمدة الصوت والقنوات وشريط التقديم والتأخير + تخصيص الأزرار الملونة الـ 4 (ضغطة قصيرة ومطوّلة لـ 16 وظيفة).
-          - **Playlists Pro (`M3U` + `Xtream Codes` + `Stalker Portal` + `★ Primary Playlist`)**: إضافة وتعديل القوائم وتثبيت القائمة الأساسية للرجوع إليها بضغطة واحدة.
-          - **Browse, EPG Guide, VOD/Series Info & Sports Hub**: عرض بوسترات Grid/List، تفاصيل كاملة للأفلام والمسلسلات والحلقات، بحث دليل البرامج EPG، ومباريات اليوم والفرق المفضلة.
-          - **5 Dark Cinema & OLED Themes + Permanent Keystore**: يتثبت بجانب النسخة السابقة (`com.ipvio.remote.pro`) ويقبل كل التحديثات المستقبلية مباشرة بدون تعارض.
+          - **تفعيل وإصلاح التقديم والتأخير (`-30s / -10s / +10s / +30s`) + شريط سحب زمني تفاعلي**: إصلاح أمر السيرفر إلى `c=skip&v=-30|-10|10|30` (مع دعم الضغط المطوّل للتكرار + شريط `Slider` للسحب لأي دقيقة في الفيلم أو الحلقة) وإصلاح `c=vol&v=1|-1` و`c=pause` وفلاتر الرياضة (`fav` / `mine`).
+          - **إصلاح وتطوير مدير التصنيفات (`مباشر / أفلام / مسلسلات`)**: تصحيح معرّف الأفلام إلى `a=movie` بدلاً من `movies`، وإلغاء اختفاء/قفز القائمة أثناء الإخفاء والترتيب، وإضافة **نافذة مدير التصنيفات الكامل** مع البحث الفوري وفلترة التصنيفات الظاهرة/المخفية وعرض كل التصنيفات بلا حدود.
+          - **نظام الإشعارات الذكية والريموت السريع من شاشة القفل**:
+            1. **إشعار الريموت السريع المستمر (هادئ بدون صوت)**: يعرض اسم القناة/الفيلم الحالي مع أزرار تحكم مباشرة من شاشة القفل وستارة الإشعارات (`⏪ -10ث | ⏸ إيقاف مؤقت | ⏩ +30ث` للأفلام، و`🔇 كتم | ⏯ تشغيل/إيقاف | 📺 قناة+` للبث المباشر).
+            2. **إشعار انطلاق المباريات المثبّتة والمفضلة**: تنبيه فوري عند بدء المباراة مع زر `📺 شاهد على التلفزيون`.
+            3. **إشعار عدّاد مؤقت النوم التفاعلي** مع زر `إلغاء المؤقت` وتنبيه تغيّر كود الاقتران.
+          - **تحديث مباشر فوق الإصدار السابق**: موقّع بنفس المفتاح الدائم (`Fixed Keystore`) — يتثبت مباشرة فوق `v1.0.0` بدون حذف بياناتك.
           EOF
-          gh release delete v1.0.0 --cleanup-tag -y 2>/dev/null || true
-          gh release create v1.0.0 \
-            IPVIO-Remote-Pro-v1.0.0.apk \
-            IPVIO-Remote-Pro-v1.0.0-debug.apk \
-            --title "IPVIO Remote Pro v1.0.0" \
+          gh release delete v1.1.0 --cleanup-tag -y 2>/dev/null || true
+          gh release create v1.1.0 \
+            IPVIO-Remote-Pro-v1.1.0.apk \
+            IPVIO-Remote-Pro-v1.1.0-debug.apk \
+            --title "IPVIO Remote Pro v1.1.0 — Skip Fix, Categories Manager Pro & Smart Notifications" \
             --notes-file release_notes.md \
             --latest
           rm -f release_notes.md

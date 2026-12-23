@@ -14,6 +14,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,11 +49,14 @@ import com.ipvio.remote.pro.ui.components.formatSeconds
 import com.ipvio.remote.pro.ui.theme.IpvioColors
 import com.ipvio.remote.pro.vm.UiState
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun RemoteScreen(
     state: UiState,
     onKey: (key: RemoteKey, hold: Boolean) -> Unit,
+    onPlayPause: () -> Unit,
+    onSkip: (deltaSec: Int) -> Unit,
     onControl: (cmd: String, value: String) -> Unit,
     onToggleTouchpad: () -> Unit,
     onSetSleepTimer: (Int) -> Unit,
@@ -159,10 +167,10 @@ fun RemoteScreen(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Live Playback + Mode Toggle + Sleep Timer Card
+        // 1. Live Playback + Draggable VOD Seek Scrubber + Mode Toggle + Sleep Timer Card
         NowPlayingHeaderCard(
             state = state,
-            onTogglePlay = { onKey(RemoteKey.PLAY_PAUSE, false) },
+            onSkip = onSkip,
             onStop = { onControl("stop", "") },
             onToggleTouchpad = onToggleTouchpad,
             onOpenSleep = { showSleepDialog = true }
@@ -178,7 +186,7 @@ fun RemoteScreen(
             QuickNavPill(if (isAr) "مباشر" else "Live", Icons.Rounded.LiveTv, state.hapticsEnabled) {
                 onKey(RemoteKey.LIVE, false)
             }
-            QuickNavPill(if (isAr) "الدليل" else "Guide", Icons.Rounded.EventNote, state.hapticsEnabled) {
+            QuickNavPill(if (isAr) "الدليل" else "Guide", Icons.AutoMirrored.Rounded.EventNote, state.hapticsEnabled) {
                 onKey(RemoteKey.GUIDE, false)
             }
             QuickNavPill(if (isAr) "أفلام" else "Movies", Icons.Rounded.Movie, state.hapticsEnabled) {
@@ -195,36 +203,40 @@ fun RemoteScreen(
         // 3. Main Physical Remote Layout — Strictly forced LTR so Left/Right & VOL/CH & Transport NEVER mirror in RTL
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Top action row: Back | Home | Menu | Info
+                // Top action row: Back | Play/Pause | Mute | Stop (100% verified working IPVIO server commands)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RoundActionButton(
-                        icon = Icons.Rounded.ArrowBack,
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         label = if (isAr) "رجوع" else "Back",
                         hapticsEnabled = state.hapticsEnabled,
                         onTap = { onKey(RemoteKey.BACK, false) },
                         onLongPress = { onKey(RemoteKey.BACK, true) }
                     )
                     RoundActionButton(
-                        icon = Icons.Rounded.Home,
-                        label = if (isAr) "الرئيسية" else "Home",
+                        icon = if (state.playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        label = if (state.playback.playing) {
+                            if (isAr) "إيقاف مؤقت" else "Pause"
+                        } else {
+                            if (isAr) "تشغيل" else "Play"
+                        },
                         hapticsEnabled = state.hapticsEnabled,
-                        onTap = { onKey(RemoteKey.HOME, false) }
+                        onTap = onPlayPause
                     )
                     RoundActionButton(
-                        icon = Icons.Rounded.Menu,
-                        label = if (isAr) "القائمة" else "Menu",
+                        icon = Icons.AutoMirrored.Rounded.VolumeOff,
+                        label = if (isAr) "كتم" else "Mute",
                         hapticsEnabled = state.hapticsEnabled,
-                        onTap = { onKey(RemoteKey.MENU, false) }
+                        onTap = { onKey(RemoteKey.MUTE, false) }
                     )
                     RoundActionButton(
-                        icon = Icons.Rounded.Info,
-                        label = if (isAr) "معلومات" else "Info",
+                        icon = Icons.Rounded.Stop,
+                        label = if (isAr) "إنهاء البث" else "Stop",
                         hapticsEnabled = state.hapticsEnabled,
-                        onTap = { onKey(RemoteKey.INFO, false) }
+                        onTap = { onControl("stop", "") }
                     )
                 }
 
@@ -238,9 +250,9 @@ fun RemoteScreen(
                         topIcon = Icons.Rounded.Add,
                         centerLabel = "VOL",
                         bottomIcon = Icons.Rounded.Remove,
-                        muteIcon = Icons.Rounded.VolumeOff,
+                        muteIcon = Icons.AutoMirrored.Rounded.VolumeOff,
                         hapticsEnabled = state.hapticsEnabled,
-                        onTop = { onControl("vol", "+1") },
+                        onTop = { onControl("vol", "1") },
                         onCenter = { onKey(RemoteKey.MUTE, false) },
                         onBottom = { onControl("vol", "-1") }
                     )
@@ -277,7 +289,7 @@ fun RemoteScreen(
                     )
                 }
 
-                // Transport Bar: -30s | -10s | Play/Pause | +10s | +30s (Strictly LTR)
+                // Transport Bar: -30s | -10s | Play/Pause | +10s | +30s (Verified /api/ctl?c=skip&v=-30|-10|10|30)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = IpvioColors.Surface,
@@ -290,15 +302,15 @@ fun RemoteScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TransportChip("-30s", state.hapticsEnabled) { onControl("seek", "-30") }
-                        TransportChip("-10s", state.hapticsEnabled) { onControl("seek", "-10") }
+                        TransportChip("-30s", state.hapticsEnabled) { onSkip(-30) }
+                        TransportChip("-10s", state.hapticsEnabled) { onSkip(-10) }
                         TactileRemoteSurface(
                             modifier = Modifier.size(50.dp),
                             shape = CircleShape,
                             containerColor = IpvioColors.AccentTint,
                             borderColor = IpvioColors.Accent,
                             hapticsEnabled = state.hapticsEnabled,
-                            onTap = { onKey(RemoteKey.PLAY_PAUSE, false) }
+                            onTap = onPlayPause
                         ) {
                             Icon(
                                 imageVector = if (state.playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -307,8 +319,8 @@ fun RemoteScreen(
                                 modifier = Modifier.size(26.dp)
                             )
                         }
-                        TransportChip("+10s", state.hapticsEnabled) { onControl("seek", "+10") }
-                        TransportChip("+30s", state.hapticsEnabled) { onControl("seek", "+30") }
+                        TransportChip("+10s", state.hapticsEnabled) { onSkip(10) }
+                        TransportChip("+30s", state.hapticsEnabled) { onSkip(30) }
                     }
                 }
             }
@@ -348,10 +360,12 @@ fun RemoteScreen(
                             val (_, color, rKey) = colourMeta(idx, isAr)
                             val slotPair = state.colourKeys.slotPair(idx)
                             val label = ColourKeyPresets.labelFor(slotPair.first, isAr)
+                            val holdAssigned = slotPair.second.value != "none"
                             ColourKeyButton(
                                 modifier = Modifier.weight(1f),
                                 color = color,
                                 label = label,
+                                holdSubLabel = if (holdAssigned) ColourKeyPresets.labelFor(slotPair.second, isAr) else null,
                                 hapticsEnabled = state.hapticsEnabled,
                                 onTap = { onKey(rKey, false) },
                                 onLongPress = { editingColourIdx = idx }
@@ -367,13 +381,22 @@ fun RemoteScreen(
 @Composable
 private fun NowPlayingHeaderCard(
     state: UiState,
-    onTogglePlay: () -> Unit,
+    onSkip: (Int) -> Unit,
     onStop: () -> Unit,
     onToggleTouchpad: () -> Unit,
     onOpenSleep: () -> Unit
 ) {
     val isAr = state.isAr
     val pb = state.playback
+    var isDraggingSlider by remember { mutableStateOf(false) }
+    var dragPosSec by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(pb.posSec, isDraggingSlider) {
+        if (!isDraggingSlider) {
+            dragPosSec = pb.posSec.toFloat()
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = IpvioColors.Surface,
@@ -400,10 +423,11 @@ private fun NowPlayingHeaderCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (pb.active) {
+                        val shownSec = if (isDraggingSlider) dragPosSec.toLong() else pb.posSec
                         val sub = if (pb.live) {
                             if (isAr) "بث مباشر • LIVE" else "LIVE Broadcast"
                         } else if (pb.durSec > 0) {
-                            "${formatSeconds(pb.posSec)} / ${formatSeconds(pb.durSec)}"
+                            "${formatSeconds(shownSec)} / ${formatSeconds(pb.durSec)}"
                         } else ""
                         if (sub.isNotEmpty()) {
                             Text(text = sub, color = IpvioColors.AccentSoft, fontSize = 11.sp)
@@ -490,18 +514,34 @@ private fun NowPlayingHeaderCard(
                 }
             }
 
+            // Draggable VOD timeline scrubber (strictly LTR so 00:00 is always on left and end is on right!)
             if (pb.active && !pb.live && pb.durSec > 0) {
-                Spacer(Modifier.height(8.dp))
-                val progress = (pb.posSec.toFloat() / pb.durSec.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = IpvioColors.Accent,
-                    trackColor = IpvioColors.SurfaceOverlayStrong
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Slider(
+                        value = dragPosSec.coerceIn(0f, pb.durSec.toFloat()),
+                        onValueChange = {
+                            isDraggingSlider = true
+                            dragPosSec = it
+                        },
+                        onValueChangeFinished = {
+                            val target = dragPosSec.roundToInt()
+                            val delta = (target - pb.posSec.toInt())
+                            isDraggingSlider = false
+                            if (abs(delta) >= 2) {
+                                onSkip(delta)
+                            }
+                        },
+                        valueRange = 0f..pb.durSec.toFloat(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = IpvioColors.Accent,
+                            activeTrackColor = IpvioColors.Accent,
+                            inactiveTrackColor = IpvioColors.SurfaceOverlayStrong
+                        )
+                    )
+                }
             }
         }
     }
@@ -548,18 +588,18 @@ private fun CircularDpad(
             hapticsEnabled = hapticsEnabled,
             onStep = { onKey(RemoteKey.DOWN, false) }
         )
-        // LEFT (Always physical left because of LayoutDirection.Ltr!)
+        // LEFT
         DpadDirectionButton(
-            icon = Icons.Rounded.KeyboardArrowLeft,
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 8.dp),
             hapticsEnabled = hapticsEnabled,
             onStep = { onKey(RemoteKey.LEFT, false) }
         )
-        // RIGHT (Always physical right because of LayoutDirection.Ltr!)
+        // RIGHT
         DpadDirectionButton(
-            icon = Icons.Rounded.KeyboardArrowRight,
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 8.dp),
@@ -796,11 +836,12 @@ private fun TransportChip(
 ) {
     TactileRemoteSurface(
         modifier = Modifier
-            .width(52.dp)
+            .width(54.dp)
             .height(38.dp),
         shape = RoundedCornerShape(12.dp),
         containerColor = IpvioColors.SurfaceRaised,
         hapticsEnabled = hapticsEnabled,
+        autoRepeat = true,
         onTap = onTap
     ) {
         Text(
@@ -842,12 +883,13 @@ private fun ColourKeyButton(
     modifier: Modifier = Modifier,
     color: Color,
     label: String,
+    holdSubLabel: String?,
     hapticsEnabled: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit
 ) {
     TactileRemoteSurface(
-        modifier = modifier.height(52.dp),
+        modifier = modifier.height(56.dp),
         shape = RoundedCornerShape(14.dp),
         containerColor = color.copy(alpha = 0.14f),
         pressedColor = color.copy(alpha = 0.30f),
@@ -867,7 +909,7 @@ private fun ColourKeyButton(
                     .clip(CircleShape)
                     .background(color)
             )
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = label,
                 color = IpvioColors.TextPrimary,
@@ -876,6 +918,15 @@ private fun ColourKeyButton(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (!holdSubLabel.isNullOrBlank()) {
+                Text(
+                    text = "• $holdSubLabel",
+                    color = IpvioColors.TextMuted,
+                    fontSize = 8.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

@@ -21,6 +21,8 @@ data class StoredPrefs(
     val keepScreenOn: Boolean = true,
     val hardwareVolumeControl: Boolean = false,
     val touchpadMode: Boolean = false,
+    val quickRemoteNotif: Boolean = true,
+    val smartAlertsNotif: Boolean = true,
     val themeId: AppThemeId = AppThemeId.IPVIO_NAVY,
     val appLanguage: AppLanguage = AppLanguage.AR,
     val searchViewMode: SearchViewMode = SearchViewMode.GRID
@@ -36,6 +38,8 @@ class DeviceStore(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val HW_VOLUME = booleanPreferencesKey("hw_volume_control")
         val TOUCHPAD_MODE = booleanPreferencesKey("touchpad_mode")
+        val QUICK_REMOTE_NOTIF = booleanPreferencesKey("quick_remote_notif")
+        val SMART_ALERTS_NOTIF = booleanPreferencesKey("smart_alerts_notif")
         val THEME_ID = stringPreferencesKey("theme_id")
         val APP_LANG = stringPreferencesKey("app_lang")
         val SEARCH_VIEW = stringPreferencesKey("search_view_mode")
@@ -52,6 +56,8 @@ class DeviceStore(private val context: Context) {
             keepScreenOn = p[Keys.KEEP_SCREEN_ON] ?: true,
             hardwareVolumeControl = p[Keys.HW_VOLUME] ?: false,
             touchpadMode = p[Keys.TOUCHPAD_MODE] ?: false,
+            quickRemoteNotif = p[Keys.QUICK_REMOTE_NOTIF] ?: true,
+            smartAlertsNotif = p[Keys.SMART_ALERTS_NOTIF] ?: true,
             themeId = AppThemeId.fromId(p[Keys.THEME_ID]),
             appLanguage = AppLanguage.fromCode(p[Keys.APP_LANG]),
             searchViewMode = viewMode
@@ -105,6 +111,8 @@ class DeviceStore(private val context: Context) {
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = v }
     suspend fun setHardwareVolume(v: Boolean) = context.dataStore.edit { it[Keys.HW_VOLUME] = v }
     suspend fun setTouchpadMode(v: Boolean) = context.dataStore.edit { it[Keys.TOUCHPAD_MODE] = v }
+    suspend fun setQuickRemoteNotif(v: Boolean) = context.dataStore.edit { it[Keys.QUICK_REMOTE_NOTIF] = v }
+    suspend fun setSmartAlertsNotif(v: Boolean) = context.dataStore.edit { it[Keys.SMART_ALERTS_NOTIF] = v }
     suspend fun setTheme(theme: AppThemeId) = context.dataStore.edit { it[Keys.THEME_ID] = theme.id }
     suspend fun setAppLanguage(lang: AppLanguage) = context.dataStore.edit { it[Keys.APP_LANG] = lang.code }
     suspend fun setSearchViewMode(mode: SearchViewMode) = context.dataStore.edit { it[Keys.SEARCH_VIEW] = mode.name }

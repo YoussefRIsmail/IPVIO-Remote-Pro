@@ -923,8 +923,8 @@ private fun SportsHubView(
             listOf(
                 "today" to (if (isAr) "اليوم" else "Today"),
                 "live" to (if (isAr) "مباشر الآن" else "Live"),
-                "upcoming" to (if (isAr) "القادمة" else "Upcoming"),
-                "pinned" to (if (isAr) "المثبّتة" else "Pinned")
+                "fav" to (if (isAr) "المفضلة" else "Favorites"),
+                "mine" to (if (isAr) "المثبّتة" else "Pinned")
             ).forEach { (key, label) ->
                 FilterChip(
                     selected = !showTeamsTab && state.sportFilter == key,
@@ -938,7 +938,7 @@ private fun SportsHubView(
             FilterChip(
                 selected = showTeamsTab,
                 onClick = { showTeamsTab = true },
-                label = { Text(if (isAr) "★ الفرق المفضلة" else "★ Fav Teams") }
+                label = { Text(if (isAr) "★ اختيار الفرق" else "★ Pick Teams") }
             )
         }
 
