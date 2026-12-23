@@ -121,7 +121,9 @@ data class UiState(
     val managedArea: String = "live",
     val managedCategories: List<ManagedCategory> = emptyList(),
     val isLoadingManagedCats: Boolean = false,
-    val adultState: AdultState = AdultState()
+    val adultState: AdultState = AdultState(),
+    val hasDeviceSnapshot: Boolean = false,
+    val isRunningSnapshot: Boolean = false
 ) {
     val isAr: Boolean get() = appLanguage == AppLanguage.AR
     val activePlaylist: PlaylistItem? get() = playlists.firstOrNull { it.active }
@@ -510,6 +512,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 consecutivePollErrors = 0
                 seededInitialLiveMatches = false
                 notifiedLiveMatchKeys.clear()
+                val hasSnap = store.getDeviceSnapshot(saved.id) != null
                 _uiState.update {
                     it.copy(
                         isConnecting = false,
@@ -521,6 +524,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         pinPromptWrongCode = false,
                         primaryPlaylistIndex = saved.primaryPlaylistIndex,
                         primaryPlaylistHost = saved.primaryPlaylistHost,
+                        hasDeviceSnapshot = hasSnap,
                         activeTab = AppTab.REMOTE
                     )
                 }
@@ -1338,6 +1342,126 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 flashError("تعذر تحديث إخفاء التصنيف", "Failed to toggle category visibility")
                 loadManagedCategories(area, silent = true)
             }
+        }
+    }
+
+    /** Sequentially hides or shows a batch of category groups with polite 100ms spacing. */
+    fun batchSetCategoriesHidden(area: String, groups: List<String>, hidden: Boolean) {
+        if (groups.isEmpty()) return
+        val groupSet = groups.toSet()
+        _uiState.update { st ->
+            if (st.managedArea != area) st
+            else st.copy(
+                managedCategories = st.managedCategories.map {
+                    if (it.group in groupSet) it.copy(hidden = hidden) else it
+                }
+            )
+        }
+        viewModelScope.launch {
+            var updated = 0
+            for (g in groups) {
+                if (api.setCategoryHidden(area, g, hidden) is ApiResult.Success) {
+                    updated++
+                }
+                delay(100L)
+            }
+            loadManagedCategories(area, silent = true)
+            flashStatus(
+                if (hidden) "تم إخفاء $updated تصنيف" else "تم إظهار $updated تصنيف",
+                if (hidden) "Hidden $updated categories" else "Shown $updated categories"
+            )
+        }
+    }
+
+    /** Saves current TV favorite channel IDs and hidden categories ("live", "movie", "series") locally. */
+    fun saveLocalSnapshot() {
+        val dev = _uiState.value.currentDevice ?: return
+        if (!_uiState.value.isConnected || _uiState.value.isRunningSnapshot) return
+        _uiState.update { it.copy(isRunningSnapshot = true) }
+        viewModelScope.launch {
+            runCatching {
+                val favIds = (api.getFavorites() as? ApiResult.Success)?.data
+                    ?.map { it.id }?.filter { it.isNotBlank() }.orEmpty()
+                val hiddenLive = (api.getManagedCategories("live") as? ApiResult.Success)?.data
+                    ?.filter { it.hidden }?.map { it.group }.orEmpty()
+                val hiddenMovie = (api.getManagedCategories("movie") as? ApiResult.Success)?.data
+                    ?.filter { it.hidden }?.map { it.group }.orEmpty()
+                val hiddenSeries = (api.getManagedCategories("series") as? ApiResult.Success)?.data
+                    ?.filter { it.hidden }?.map { it.group }.orEmpty()
+
+                store.saveDeviceSnapshot(
+                    dev.id,
+                    DeviceSnapshot(
+                        savedAtMs = System.currentTimeMillis(),
+                        favIds = favIds,
+                        hiddenLive = hiddenLive,
+                        hiddenMovie = hiddenMovie,
+                        hiddenSeries = hiddenSeries
+                    )
+                )
+                val totalHidden = hiddenLive.size + hiddenMovie.size + hiddenSeries.size
+                _uiState.update { it.copy(hasDeviceSnapshot = true, isRunningSnapshot = false) }
+                flashStatus(
+                    "تم حفظ اللقطة (${favIds.size} مفضلة، $totalHidden مخفي)",
+                    "Snapshot saved (${favIds.size} favs, $totalHidden hidden)"
+                )
+            }.onFailure {
+                _uiState.update { it.copy(isRunningSnapshot = false) }
+                flashError("تعذر حفظ اللقطة", "Failed to save snapshot")
+            }
+        }
+    }
+
+    /** Restores missing favorites and hidden-category flags from the saved device snapshot. */
+    fun restoreLocalSnapshot() {
+        val dev = _uiState.value.currentDevice ?: return
+        if (!_uiState.value.isConnected || _uiState.value.isRunningSnapshot) return
+        _uiState.update { it.copy(isRunningSnapshot = true) }
+        viewModelScope.launch {
+            val snap = store.getDeviceSnapshot(dev.id)
+            if (snap == null) {
+                _uiState.update { it.copy(hasDeviceSnapshot = false, isRunningSnapshot = false) }
+                flashError("لا توجد لقطة محفوظة لهذا الجهاز", "No snapshot found for this TV")
+                return@launch
+            }
+            var restoredCount = 0
+            runCatching {
+                val areas = listOf(
+                    "live" to snap.hiddenLive.toSet(),
+                    "movie" to snap.hiddenMovie.toSet(),
+                    "series" to snap.hiddenSeries.toSet()
+                )
+                for ((area, targetHidden) in areas) {
+                    val currentCats = (api.getManagedCategories(area) as? ApiResult.Success)?.data.orEmpty()
+                    for (cat in currentCats) {
+                        val shouldHide = cat.group in targetHidden
+                        if (shouldHide && !cat.hidden) {
+                            if (api.setCategoryHidden(area, cat.group, true) is ApiResult.Success) {
+                                restoredCount++
+                            }
+                            delay(100L)
+                        }
+                    }
+                }
+
+                val currentFavs = (api.getFavorites() as? ApiResult.Success)?.data
+                    ?.map { it.id }?.toSet().orEmpty()
+                for (favId in snap.favIds) {
+                    if (favId !in currentFavs) {
+                        if (api.toggleFavorite(favId) is ApiResult.Success) {
+                            restoredCount++
+                        }
+                        delay(100L)
+                    }
+                }
+            }
+            loadManagedCategories(_uiState.value.managedArea, silent = true)
+            loadBrowseHome()
+            _uiState.update { it.copy(isRunningSnapshot = false) }
+            flashStatus(
+                "تمت استعادة $restoredCount عنصر من اللقطة",
+                "Restored $restoredCount items from snapshot"
+            )
         }
     }
 

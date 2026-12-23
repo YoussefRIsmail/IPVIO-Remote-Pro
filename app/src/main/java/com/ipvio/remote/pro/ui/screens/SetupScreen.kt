@@ -85,7 +85,10 @@ fun SetupScreen(
     onDisconnect: () -> Unit,
     onClearPendingSharedM3u: () -> Unit = {},
     onBuildBackupJson: (suspend (includePins: Boolean) -> String)? = null,
-    onRestoreBackupJson: ((String) -> Unit)? = null
+    onRestoreBackupJson: ((String) -> Unit)? = null,
+    onBatchSetCatsHidden: (area: String, groups: List<String>, hidden: Boolean) -> Unit = { _, _, _ -> },
+    onSaveSnapshot: () -> Unit = {},
+    onRestoreSnapshot: () -> Unit = {}
 ) {
     val isAr = state.isAr
     val context = LocalContext.current
@@ -246,6 +249,7 @@ fun SetupScreen(
             onToggleHidden = onToggleCatHidden,
             onToggleFav = onToggleCatFav,
             onMove = onMoveCat,
+            onBatchSetHidden = { groups, hidden -> onBatchSetCatsHidden(state.managedArea, groups, hidden) },
             onDismiss = { showFullCategoriesModal = false }
         )
     }
@@ -833,6 +837,53 @@ fun SetupScreen(
                     }
                 }
                 if (state.isConnected) {
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = IpvioColors.Hairline)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onSaveSnapshot,
+                            enabled = !state.isRunningSnapshot,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isAr) "حفظ لقطة" else "Save Snapshot", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onRestoreSnapshot,
+                            enabled = state.hasDeviceSnapshot && !state.isRunningSnapshot,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (state.hasDeviceSnapshot) IpvioColors.Accent else IpvioColors.Hairline
+                            ),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            if (state.isRunningSnapshot) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = IpvioColors.Accent
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(14.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isAr) "استعادة" else "Restore Snapshot", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = onDisconnect,
@@ -1207,6 +1258,16 @@ private fun PlaylistsSheetDialog(
                 }
 
                 Spacer(Modifier.height(8.dp))
+                val pingScope = rememberCoroutineScope()
+                val pingClient = remember {
+                    okhttp3.OkHttpClient.Builder()
+                        .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                        .build()
+                }
+                val pingStates = remember { mutableStateMapOf<Int, String>() }
+                val pingingSet = remember { mutableStateMapOf<Int, Boolean>() }
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1214,6 +1275,8 @@ private fun PlaylistsSheetDialog(
                     items(state.playlists, key = { it.index }) { pl ->
                         val isPrimary = pl.index == state.primaryPlaylistIndex ||
                             (state.primaryPlaylistHost.isNotBlank() && pl.host == state.primaryPlaylistHost)
+                        val pingLabel = pingStates[pl.index]
+                        val isPinging = pingingSet[pl.index] == true
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (pl.active) IpvioColors.AccentTint else IpvioColors.SurfaceRaised,
@@ -1250,6 +1313,61 @@ private fun PlaylistsSheetDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (!pingLabel.isNullOrBlank()) {
+                                            Spacer(Modifier.height(3.dp))
+                                            val isOnline = pingLabel.startsWith("Online")
+                                            Text(
+                                                text = ltrIsolate(pingLabel),
+                                                color = if (isOnline) IpvioColors.Accent else IpvioColors.Danger,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val rawTarget = pl.server.ifBlank { pl.host }.trim()
+                                            if (rawTarget.isNotBlank() && !isPinging) {
+                                                val url = if (rawTarget.startsWith("http://", ignoreCase = true) ||
+                                                    rawTarget.startsWith("https://", ignoreCase = true)
+                                                ) rawTarget else "http://$rawTarget"
+                                                pingingSet[pl.index] = true
+                                                pingScope.launch {
+                                                    val resultLabel = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        runCatching {
+                                                            val start = System.currentTimeMillis()
+                                                            val headReq = okhttp3.Request.Builder().url(url).head().build()
+                                                            val code = pingClient.newCall(headReq).execute().use { it.code }
+                                                            val finalCode = if (code == 405 || code == 403) {
+                                                                val getReq = okhttp3.Request.Builder().url(url).get().build()
+                                                                pingClient.newCall(getReq).execute().use { it.code }
+                                                            } else code
+                                                            val ms = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                                                            if (finalCode in 200..499) "Online • ${ms}ms" else "Unreachable"
+                                                        }.getOrDefault("Unreachable")
+                                                    }
+                                                    pingStates[pl.index] = resultLabel
+                                                    pingingSet[pl.index] = false
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        if (isPinging) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 2.dp,
+                                                color = IpvioColors.Accent
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Rounded.Speed,
+                                                contentDescription = if (isAr) "فحص الاتصال" else "Ping playlist",
+                                                tint = IpvioColors.AccentSoft,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                     if (!pl.active) {
                                         FilledTonalButton(
@@ -1521,11 +1639,85 @@ private fun FullCategoriesManagerDialog(
     onToggleHidden: (ManagedCategory) -> Unit,
     onToggleFav: (ManagedCategory) -> Unit,
     onMove: (ManagedCategory, String) -> Unit,
+    onBatchSetHidden: (groups: List<String>, hidden: Boolean) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val isAr = state.isAr
     var filterQuery by remember { mutableStateOf("") }
     var visibilityFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Visible, 2 = Hidden
+    var selectedPrefixGroup by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+
+    val prefixBuckets = remember(state.managedCategories) {
+        val map = LinkedHashMap<String, MutableList<String>>()
+        for (cat in state.managedCategories) {
+            val raw = cat.displayName.trim()
+            val sepIdx = raw.indexOfFirst { it == '|' || it == '-' || it == ':' }
+            if (sepIdx > 0) {
+                val pref = raw.substring(0, sepIdx).trim().uppercase()
+                if (pref.length in 2..8) {
+                    map.getOrPut(pref) { mutableListOf() }.add(cat.group)
+                }
+            }
+        }
+        map.entries
+            .filter { it.value.size >= 2 }
+            .sortedByDescending { it.value.size }
+            .map { it.key to it.value.distinct() }
+    }
+
+    selectedPrefixGroup?.let { (prefix, groups) ->
+        AlertDialog(
+            onDismissRequest = { selectedPrefixGroup = null },
+            containerColor = IpvioColors.Surface,
+            title = {
+                Text(
+                    text = if (isAr) "إدارة مجموعة ${ltrIsolate("$prefix (${groups.size})")}" else "Manage Group $prefix (${groups.size})",
+                    color = IpvioColors.TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAr)
+                        "اختر إجراءً لتطبيقه على جميع تصنيفات $prefix (${groups.size}) في هذا القسم."
+                    else
+                        "Apply visibility action to all ${groups.size} categories starting with $prefix.",
+                    color = IpvioColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onBatchSetHidden(groups, true)
+                            selectedPrefixGroup = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = IpvioColors.Danger)
+                    ) {
+                        Text(if (isAr) "إخفاء المجموعة" else "Hide All", fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = {
+                            onBatchSetHidden(groups, false)
+                            selectedPrefixGroup = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = IpvioColors.Accent,
+                            contentColor = IpvioColors.FocusInk
+                        )
+                    ) {
+                        Text(if (isAr) "إظهار المجموعة" else "Show All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedPrefixGroup = null }) {
+                    Text(if (isAr) "إلغاء" else "Cancel", color = IpvioColors.TextSecondary)
+                }
+            }
+        )
+    }
 
     val filtered = remember(state.managedCategories, filterQuery, visibilityFilter) {
         state.managedCategories.filter { cat ->
@@ -1623,6 +1815,27 @@ private fun FullCategoriesManagerDialog(
                         onClick = { visibilityFilter = 2 },
                         label = { Text(if (isAr) "المخفية (${state.managedCategories.count { it.hidden }})" else "Hidden (${state.managedCategories.count { it.hidden }})") }
                     )
+                }
+
+                if (prefixBuckets.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(prefixBuckets, key = { it.first }) { (prefix, groups) ->
+                            SuggestionChip(
+                                onClick = { selectedPrefixGroup = prefix to groups },
+                                label = {
+                                    Text(
+                                        text = ltrIsolate("$prefix (${groups.size})"),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))

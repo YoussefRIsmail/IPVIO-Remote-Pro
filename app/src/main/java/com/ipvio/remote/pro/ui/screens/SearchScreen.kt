@@ -310,7 +310,8 @@ fun SearchScreen(
                     state = state,
                     onResumeClick = { r -> onPlayMedia(r.id, r.season, r.episode) },
                     onItemClick = onOpenMediaInfo,
-                    onCategoryClick = onOpenCategory
+                    onCategoryClick = onOpenCategory,
+                    onWatchSport = onWatchSport
                 )
                 SearchSection.LIVE -> CategoryListSection(
                     categories = state.liveCategories,
@@ -363,14 +364,161 @@ private fun HomeBrowseView(
     state: UiState,
     onResumeClick: (ResumeItem) -> Unit,
     onItemClick: (MediaItem) -> Unit,
-    onCategoryClick: (kind: String, group: String) -> Unit
+    onCategoryClick: (kind: String, group: String) -> Unit,
+    onWatchSport: (String) -> Unit = {}
 ) {
     val isAr = state.isAr
+    var surprisePick by remember { mutableStateOf<Any?>(null) }
+
+    fun pickRandom(): Any? {
+        val pool = buildList<Any> {
+            state.sportGames.filter { it.state == 1 && it.watchable }.forEach { add(it) }
+            state.resumeItems.forEach { add(it) }
+            state.categoryItems.forEach { add(it) }
+            state.favoriteChannels.forEach { add(it) }
+        }
+        return if (pool.isNotEmpty()) pool.random() else null
+    }
+
+    surprisePick?.let { pick ->
+        val (title, subtitle, posterUrl) = when (pick) {
+            is SportGame -> Triple(
+                if (pick.home.isNotBlank() && pick.away.isNotBlank()) "${pick.home} vs ${pick.away}" else pick.title,
+                if (isAr) "⚽ مباشر الآن • ${pick.league}" else "⚽ LIVE Now • ${pick.league}",
+                ""
+            )
+            is ResumeItem -> Triple(
+                pick.title,
+                if (pick.season > 0 || pick.episode > 0) "S${pick.season} • E${pick.episode}" else (if (isAr) "متابعة المشاهدة" else "Continue Watching"),
+                pick.poster
+            )
+            is MediaItem -> Triple(
+                pick.title,
+                buildList {
+                    if (pick.year > 0) add(pick.year.toString())
+                    if (pick.rating > 0.0) add(String.format("★ %.1f", pick.rating))
+                    if (pick.group.isNotBlank()) add(pick.group)
+                }.joinToString(" • "),
+                pick.poster
+            )
+            else -> Triple("", "", "")
+        }
+
+        AlertDialog(
+            onDismissRequest = { surprisePick = null },
+            containerColor = IpvioColors.Surface,
+            title = {
+                Text(
+                    text = if (isAr) "🎲 اقتراح عشوائي لك" else "🎲 Surprise Me Pick",
+                    color = IpvioColors.TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (posterUrl.isNotBlank()) {
+                        PosterThumbnail(
+                            url = posterUrl,
+                            title = title,
+                            modifier = Modifier.size(width = 64.dp, height = 90.dp)
+                        )
+                    } else {
+                        Surface(
+                            modifier = Modifier.size(56.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = IpvioColors.AccentTint
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (pick is SportGame) Icons.Rounded.SportsSoccer else Icons.Rounded.Casino,
+                                    contentDescription = null,
+                                    tint = IpvioColors.Accent,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, color = IpvioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                        if (subtitle.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(subtitle, color = IpvioColors.AccentSoft, fontSize = 12.sp, maxLines = 2)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (pick) {
+                            is SportGame -> onWatchSport(pick.key)
+                            is ResumeItem -> onResumeClick(pick)
+                            is MediaItem -> onItemClick(pick)
+                        }
+                        surprisePick = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = IpvioColors.Accent,
+                        contentColor = IpvioColors.FocusInk
+                    )
+                ) {
+                    Text(if (isAr) "▶ شغّل على التلفزيون" else "▶ Watch on TV", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { surprisePick = pickRandom() }) {
+                    Text(if (isAr) "🎲 اقتراح آخر" else "🎲 Pick Another", color = IpvioColors.Accent)
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        val hasPool = state.sportGames.any { it.state == 1 && it.watchable } ||
+            state.resumeItems.isNotEmpty() ||
+            state.categoryItems.isNotEmpty() ||
+            state.favoriteChannels.isNotEmpty()
+        if (hasPool) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { surprisePick = pickRandom() },
+                    shape = RoundedCornerShape(14.dp),
+                    color = IpvioColors.AccentTint,
+                    border = BorderStroke(1.dp, IpvioColors.Accent.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Casino, contentDescription = null, tint = IpvioColors.Accent, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = if (isAr) "فاجئني — اقتراح عشوائي" else "Surprise Me",
+                                    color = IpvioColors.Accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isAr) "اختيار فيلم أو مباراة مباشرة عشوائياً" else "Pick a random movie or live match",
+                                    color = IpvioColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = IpvioColors.Accent)
+                    }
+                }
+            }
+        }
         if (state.resumeItems.isNotEmpty()) {
             item {
                 Text(
@@ -1276,6 +1424,47 @@ private fun MediaDetailDialog(
                                             contentDescription = "Fav",
                                             tint = IpvioColors.KeyYellow
                                         )
+                                    }
+                                }
+                                if (title.isNotBlank()) {
+                                    val detailCtx = androidx.compose.ui.platform.LocalContext.current
+                                    val yearStr = if ((info?.year ?: 0) > 0) " ${info!!.year}" else ""
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                runCatching {
+                                                    val q = java.net.URLEncoder.encode("$title$yearStr trailer", "UTF-8")
+                                                    detailCtx.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$q"))
+                                                    )
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.SmartDisplay, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (isAr) "تريلر" else "Trailer", fontSize = 11.sp)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                runCatching {
+                                                    val q = java.net.URLEncoder.encode("$title$yearStr", "UTF-8")
+                                                    detailCtx.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.imdb.com/find/?q=$q"))
+                                                    )
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("IMDb", fontSize = 11.sp)
+                                        }
                                     }
                                 }
                             }

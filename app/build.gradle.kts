@@ -33,8 +33,8 @@ android {
         applicationId = "com.ipvio.remote.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.2.2"
 
         buildConfigField("boolean", "ENABLE_GITHUB_UPDATE_CHECK", "true")
 

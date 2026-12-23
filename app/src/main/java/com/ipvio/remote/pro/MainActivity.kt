@@ -355,7 +355,10 @@ fun IpvioRemoteProApp(vm: RemoteViewModel) {
                     onDisconnect = vm::disconnect,
                     onClearPendingSharedM3u = vm::clearPendingSharedM3u,
                     onBuildBackupJson = vm::buildBackupJson,
-                    onRestoreBackupJson = vm::restoreBackupJson
+                    onRestoreBackupJson = vm::restoreBackupJson,
+                    onBatchSetCatsHidden = vm::batchSetCategoriesHidden,
+                    onSaveSnapshot = vm::saveLocalSnapshot,
+                    onRestoreSnapshot = vm::restoreLocalSnapshot
                 )
             }
         }

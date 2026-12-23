@@ -7,11 +7,20 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ipvio.remote.pro.ui.theme.AppThemeId
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.dataStore by preferencesDataStore(name = "ipvio_remote_pro_prefs")
+
+data class DeviceSnapshot(
+    val savedAtMs: Long = 0L,
+    val favIds: List<String> = emptyList(),
+    val hiddenLive: List<String> = emptyList(),
+    val hiddenMovie: List<String> = emptyList(),
+    val hiddenSeries: List<String> = emptyList()
+)
 
 data class StoredPrefs(
     val savedDevices: List<SavedDevice> = emptyList(),
@@ -45,6 +54,7 @@ class DeviceStore(private val context: Context) {
         val THEME_ID = stringPreferencesKey("theme_id")
         val APP_LANG = stringPreferencesKey("app_lang")
         val SEARCH_VIEW = stringPreferencesKey("search_view_mode")
+        val DEVICE_SNAPSHOTS = stringPreferencesKey("device_snapshots_json")
     }
 
     val prefsFlow: Flow<StoredPrefs> = context.dataStore.data.map { p ->
@@ -222,5 +232,48 @@ class DeviceStore(private val context: Context) {
             )
         }
         return arr.toString()
+    }
+
+    /** Saves a local favorites & hidden-categories snapshot keyed by deviceId (host:port). */
+    suspend fun saveDeviceSnapshot(deviceId: String, snapshot: DeviceSnapshot) {
+        if (deviceId.isBlank()) return
+        context.dataStore.edit { p ->
+            val root = runCatching {
+                JSONObject(p[Keys.DEVICE_SNAPSHOTS].orEmpty().ifBlank { "{}" })
+            }.getOrDefault(JSONObject())
+            val obj = JSONObject()
+                .put("savedAtMs", snapshot.savedAtMs)
+                .put("favIds", JSONArray(snapshot.favIds))
+                .put("hiddenLive", JSONArray(snapshot.hiddenLive))
+                .put("hiddenMovie", JSONArray(snapshot.hiddenMovie))
+                .put("hiddenSeries", JSONArray(snapshot.hiddenSeries))
+            root.put(deviceId, obj)
+            p[Keys.DEVICE_SNAPSHOTS] = root.toString()
+        }
+    }
+
+    /** Loads the saved snapshot for [deviceId], or null if none exists yet. */
+    suspend fun getDeviceSnapshot(deviceId: String): DeviceSnapshot? {
+        if (deviceId.isBlank()) return null
+        val prefs = context.dataStore.data.first()
+        val raw = prefs[Keys.DEVICE_SNAPSHOTS].orEmpty()
+        if (raw.isBlank()) return null
+        return runCatching {
+            val root = JSONObject(raw)
+            val obj = root.optJSONObject(deviceId) ?: return@runCatching null
+            fun listOf(key: String): List<String> {
+                val arr = obj.optJSONArray(key) ?: return emptyList()
+                return (0 until arr.length()).mapNotNull { i ->
+                    arr.optString(i).takeIf { it.isNotBlank() }
+                }
+            }
+            DeviceSnapshot(
+                savedAtMs = obj.optLong("savedAtMs", 0L),
+                favIds = listOf("favIds"),
+                hiddenLive = listOf("hiddenLive"),
+                hiddenMovie = listOf("hiddenMovie"),
+                hiddenSeries = listOf("hiddenSeries")
+            )
+        }.getOrNull()
     }
 }
