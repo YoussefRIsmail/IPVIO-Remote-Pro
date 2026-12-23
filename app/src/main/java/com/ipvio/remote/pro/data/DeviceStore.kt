@@ -1,0 +1,149 @@
+package com.ipvio.remote.pro.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.ipvio.remote.pro.ui.theme.AppThemeId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.dataStore by preferencesDataStore(name = "ipvio_remote_pro_prefs")
+
+data class StoredPrefs(
+    val savedDevices: List<SavedDevice> = emptyList(),
+    val lastDeviceId: String = "",
+    val autoConnect: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val hardwareVolumeControl: Boolean = false,
+    val touchpadMode: Boolean = false,
+    val themeId: AppThemeId = AppThemeId.IPVIO_NAVY,
+    val appLanguage: AppLanguage = AppLanguage.AR,
+    val searchViewMode: SearchViewMode = SearchViewMode.GRID
+)
+
+class DeviceStore(private val context: Context) {
+
+    private object Keys {
+        val SAVED_DEVICES = stringPreferencesKey("saved_devices_json")
+        val LAST_DEVICE_ID = stringPreferencesKey("last_device_id")
+        val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
+        val HAPTICS = booleanPreferencesKey("haptics_enabled")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val HW_VOLUME = booleanPreferencesKey("hw_volume_control")
+        val TOUCHPAD_MODE = booleanPreferencesKey("touchpad_mode")
+        val THEME_ID = stringPreferencesKey("theme_id")
+        val APP_LANG = stringPreferencesKey("app_lang")
+        val SEARCH_VIEW = stringPreferencesKey("search_view_mode")
+    }
+
+    val prefsFlow: Flow<StoredPrefs> = context.dataStore.data.map { p ->
+        val devices = parseDevices(p[Keys.SAVED_DEVICES])
+        val viewMode = if (p[Keys.SEARCH_VIEW] == "LIST") SearchViewMode.LIST else SearchViewMode.GRID
+        StoredPrefs(
+            savedDevices = devices,
+            lastDeviceId = p[Keys.LAST_DEVICE_ID].orEmpty(),
+            autoConnect = p[Keys.AUTO_CONNECT] ?: true,
+            hapticsEnabled = p[Keys.HAPTICS] ?: true,
+            keepScreenOn = p[Keys.KEEP_SCREEN_ON] ?: true,
+            hardwareVolumeControl = p[Keys.HW_VOLUME] ?: false,
+            touchpadMode = p[Keys.TOUCHPAD_MODE] ?: false,
+            themeId = AppThemeId.fromId(p[Keys.THEME_ID]),
+            appLanguage = AppLanguage.fromCode(p[Keys.APP_LANG]),
+            searchViewMode = viewMode
+        )
+    }
+
+    suspend fun saveDevice(device: SavedDevice) {
+        context.dataStore.edit { p ->
+            val current = parseDevices(p[Keys.SAVED_DEVICES]).toMutableList()
+            val idx = current.indexOfFirst { it.id == device.id }
+            val merged = if (idx >= 0) {
+                val old = current[idx]
+                device.copy(
+                    name = device.name.ifBlank { old.name },
+                    primaryPlaylistIndex = if (device.primaryPlaylistIndex >= 0) device.primaryPlaylistIndex else old.primaryPlaylistIndex,
+                    primaryPlaylistHost = device.primaryPlaylistHost.ifBlank { old.primaryPlaylistHost },
+                    lastConnectedMs = System.currentTimeMillis()
+                ).also { current.removeAt(idx) }
+            } else {
+                device.copy(lastConnectedMs = System.currentTimeMillis())
+            }
+            current.add(0, merged)
+            p[Keys.SAVED_DEVICES] = encodeDevices(current.take(12))
+            p[Keys.LAST_DEVICE_ID] = merged.id
+        }
+    }
+
+    suspend fun setPrimaryPlaylist(deviceId: String, playlistIndex: Int, playlistHost: String) {
+        context.dataStore.edit { p ->
+            val updated = parseDevices(p[Keys.SAVED_DEVICES]).map {
+                if (it.id == deviceId) {
+                    it.copy(primaryPlaylistIndex = playlistIndex, primaryPlaylistHost = playlistHost)
+                } else it
+            }
+            p[Keys.SAVED_DEVICES] = encodeDevices(updated)
+        }
+    }
+
+    suspend fun removeDevice(deviceId: String) {
+        context.dataStore.edit { p ->
+            val filtered = parseDevices(p[Keys.SAVED_DEVICES]).filterNot { it.id == deviceId }
+            p[Keys.SAVED_DEVICES] = encodeDevices(filtered)
+            if (p[Keys.LAST_DEVICE_ID] == deviceId) {
+                p[Keys.LAST_DEVICE_ID] = filtered.firstOrNull()?.id.orEmpty()
+            }
+        }
+    }
+
+    suspend fun setAutoConnect(v: Boolean) = context.dataStore.edit { it[Keys.AUTO_CONNECT] = v }
+    suspend fun setHaptics(v: Boolean) = context.dataStore.edit { it[Keys.HAPTICS] = v }
+    suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = v }
+    suspend fun setHardwareVolume(v: Boolean) = context.dataStore.edit { it[Keys.HW_VOLUME] = v }
+    suspend fun setTouchpadMode(v: Boolean) = context.dataStore.edit { it[Keys.TOUCHPAD_MODE] = v }
+    suspend fun setTheme(theme: AppThemeId) = context.dataStore.edit { it[Keys.THEME_ID] = theme.id }
+    suspend fun setAppLanguage(lang: AppLanguage) = context.dataStore.edit { it[Keys.APP_LANG] = lang.code }
+    suspend fun setSearchViewMode(mode: SearchViewMode) = context.dataStore.edit { it[Keys.SEARCH_VIEW] = mode.name }
+
+    private fun parseDevices(raw: String?): List<SavedDevice> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val host = o.optString("host").trim()
+                if (host.isEmpty()) return@mapNotNull null
+                SavedDevice(
+                    host = host,
+                    port = o.optInt("port", 8765),
+                    code = o.optString("code"),
+                    name = o.optString("name", "IPVIO Stream TV"),
+                    primaryPlaylistIndex = o.optInt("primaryIndex", -1),
+                    primaryPlaylistHost = o.optString("primaryHost", ""),
+                    lastConnectedMs = o.optLong("lastMs", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeDevices(list: List<SavedDevice>): String {
+        val arr = JSONArray()
+        for (d in list) {
+            arr.put(
+                JSONObject()
+                    .put("host", d.host)
+                    .put("port", d.port)
+                    .put("code", d.code)
+                    .put("name", d.name)
+                    .put("primaryIndex", d.primaryPlaylistIndex)
+                    .put("primaryHost", d.primaryPlaylistHost)
+                    .put("lastMs", d.lastConnectedMs)
+            )
+        }
+        return arr.toString()
+    }
+}

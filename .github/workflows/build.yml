@@ -1,0 +1,66 @@
+name: Build & Release IPVIO Remote Pro APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Build Signed Release & Debug APKs
+        run: gradle assembleRelease assembleDebug --no-daemon
+
+      - name: Prepare Release Assets
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk IPVIO-Remote-Pro-v1.0.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk IPVIO-Remote-Pro-v1.0.0-debug.apk
+          ls -lh IPVIO-Remote-Pro-v1.0.0*.apk
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPVIO-Remote-Pro-v1.0.0
+          path: IPVIO-Remote-Pro-v1.0.0*.apk
+
+      - name: Publish Direct Download GitHub Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat <<'EOF' > release_notes.md
+          ### IPVIO Remote Pro v1.0.0 (`com.ipvio.remote.pro`)
+
+          - **Direct Wi-Fi Socket Binding (`TRANSPORT_WIFI`)**: يكتشف التلفزيون ويتصل به فوراً حتى مع تشغيل بيانات الهاتف (4G/5G) + دعم mDNS وفحص متدرج لطيف على الراوتر.
+          - **In-App QR Code Scanner**: مسح رمز QR الخاص بتلفزيون IPVIO بالكاميرا مباشرة للاقتران الفوري بدون كتابة IP أو PIN.
+          - **Full Remote + Swipe Touchpad + Hardware Volume + Sleep Timer**: اتجاه LTR ثابت للـ D-Pad وأعمدة الصوت والقنوات وشريط التقديم والتأخير + تخصيص الأزرار الملونة الـ 4 (ضغطة قصيرة ومطوّلة لـ 16 وظيفة).
+          - **Playlists Pro (`M3U` + `Xtream Codes` + `Stalker Portal` + `★ Primary Playlist`)**: إضافة وتعديل القوائم وتثبيت القائمة الأساسية للرجوع إليها بضغطة واحدة.
+          - **Browse, EPG Guide, VOD/Series Info & Sports Hub**: عرض بوسترات Grid/List، تفاصيل كاملة للأفلام والمسلسلات والحلقات، بحث دليل البرامج EPG، ومباريات اليوم والفرق المفضلة.
+          - **5 Dark Cinema & OLED Themes + Permanent Keystore**: يتثبت بجانب النسخة السابقة (`com.ipvio.remote.pro`) ويقبل كل التحديثات المستقبلية مباشرة بدون تعارض.
+          EOF
+          gh release delete v1.0.0 --cleanup-tag -y 2>/dev/null || true
+          gh release create v1.0.0 \
+            IPVIO-Remote-Pro-v1.0.0.apk \
+            IPVIO-Remote-Pro-v1.0.0-debug.apk \
+            --title "IPVIO Remote Pro v1.0.0" \
+            --notes-file release_notes.md \
+            --latest
+          rm -f release_notes.md
